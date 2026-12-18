@@ -29,10 +29,13 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LocationSearching
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -47,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.FmRegionalDirectory
 import com.example.data.model.FmZone
 import com.example.data.model.PlaybackSourceMode
+import com.example.localization.LocalAppStrings
 import com.example.viewmodel.RadioUiState
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -61,8 +65,10 @@ fun CarAndFmScreen(
     onLocationPermissionResult: (Boolean) -> Unit,
     onRefreshHardware: () -> Unit,
     onOpenAntennaInfo: () -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalAppStrings.current
     val locationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
         onResult = onLocationPermissionResult,
@@ -78,17 +84,39 @@ fun CarAndFmScreen(
             .padding(top = 12.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Column {
-            Text(
-                text = "Coche y FM",
-                style = MaterialTheme.typography.headlineLarge,
-                color = MaterialTheme.colorScheme.onBackground,
-            )
-            Text(
-                text = "Seguimiento automático por zona y audio sin auriculares",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = strings.navCarFm,
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                Text(
+                    text = "Seguimiento automático por zona y audio sin auriculares",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            FilledTonalIconButton(
+                onClick = onOpenSettings,
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                ),
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("car_settings_gear_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Settings,
+                    contentDescription = strings.settingsContentDesc,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
         }
 
         // Card 1: GPS AF Auto-Handover

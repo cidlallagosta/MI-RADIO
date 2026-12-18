@@ -4,21 +4,28 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.util.UnstableApi
+import com.example.audio.AudioEngineBridge
 import com.example.audio.PlaybackUiState
 import com.example.audio.RadioPlayerController
 import com.example.data.local.RadioDatabase
 import com.example.data.local.RadioPreferences
 import com.example.data.local.RadioUserSettings
 import com.example.data.model.AfHandoverEvent
+import com.example.data.model.AppLanguage
+import com.example.data.model.AudioChannelMode
+import com.example.data.model.AudioFxConfig
+import com.example.data.model.AudioHardwareCapabilities
 import com.example.data.model.FmHardwareDetector
 import com.example.data.model.FmHardwareReport
 import com.example.data.model.FmRegionalDirectory
 import com.example.data.model.FmZone
 import com.example.data.model.PlaybackSourceMode
 import com.example.data.model.RadioStation
+import com.example.data.model.SavedEqProfile
 import com.example.data.model.SpanishProvince
 import com.example.data.repository.FavoriteResult
 import com.example.data.repository.RadioRepository
+import com.example.localization.applySystemAppLocale
 import com.example.location.ZoneTracker
 import com.example.location.ZoneTrackingState
 import kotlinx.coroutines.Job
@@ -64,6 +71,7 @@ data class RadioUiState(
     val provinceRegionalStations: List<RadioStation> = emptyList(),
     val isLoadingProvince: Boolean = false,
     val provinceLoadError: String? = null,
+    val audioCapabilities: AudioHardwareCapabilities = AudioHardwareCapabilities(),
     val dialFrequencyMhz: Float = 93.9f,
     val lastHandoverEvent: AfHandoverEvent? = null,
 ) {
@@ -99,7 +107,16 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         observeSettingsAndFavorites()
         observePlayback()
         observeZoneTracking()
+        observeAudioCapabilities()
         loadTopStations()
+    }
+
+    private fun observeAudioCapabilities() {
+        viewModelScope.launch {
+            AudioEngineBridge.capabilities.collect { caps ->
+                _uiState.update { it.copy(audioCapabilities = caps) }
+            }
+        }
     }
 
     private fun observeSettingsAndFavorites() {
@@ -113,6 +130,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                     ?: FmRegionalDirectory.defaultZone
 
                 val prevCountry = _uiState.value.settings.countryCodeFilter
+                AudioEngineBridge.updateConfig(settings.audioFx)
                 _uiState.update { state ->
                     state.copy(
                         settings = settings,
@@ -643,6 +661,74 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setDarkTheme(enabled: Boolean) {
         viewModelScope.launch { preferences.setDarkTheme(enabled) }
+    }
+
+    fun setAppLanguage(language: AppLanguage) {
+        applySystemAppLocale(getApplication(), language)
+        _uiState.update { it.copy(settings = it.settings.copy(appLanguage = language)) }
+        viewModelScope.launch { preferences.setAppLanguage(language) }
+    }
+
+    fun setAudioChannelMode(mode: AudioChannelMode) {
+        val nextFx = _uiState.value.settings.audioFx.copy(channelMode = mode.name)
+        updateAudioFx(nextFx)
+    }
+
+    fun updateAudioFx(config: AudioFxConfig) {
+        AudioEngineBridge.updateConfig(config)
+        _uiState.update { it.copy(settings = it.settings.copy(audioFx = config)) }
+        viewModelScope.launch { preferences.setAudioFx(config) }
+    }
+
+    fun saveCustomEqProfile(name: String) {
+        val fx = _uiState.value.settings.audioFx
+        val profile = SavedEqProfile(
+            id = java.util.UUID.randomUUID().toString(),
+            name = name,
+            bandMode = fx.bandMode,
+            gains10 = fx.gains10,
+            parametricBands = fx.parametricBands,
+            bassBoostPercent = fx.bassBoostPercent,
+            virtualizerPercent = fx.virtualizerPercent,
+            preampDb = fx.preampDb,
+            limiterEnabled = fx.limiterEnabled,
+            autoEqProfileId = fx.autoEqProfileId,
+            importedAutoEqName = fx.importedAutoEqName,
+            importedAutoEqGains10 = fx.importedAutoEqGains10,
+        )
+        val updatedList = _uiState.value.settings.savedEqProfiles + profile
+        _uiState.update { it.copy(settings = it.settings.copy(savedEqProfiles = updatedList)) }
+        viewModelScope.launch { preferences.setSavedEqProfiles(updatedList) }
+        _messages.tryEmit("✓ $name")
+    }
+
+    fun applyCustomEqProfile(profile: SavedEqProfile) {
+        val nextFx = _uiState.value.settings.audioFx.copy(
+            eqEnabled = true,
+            bandMode = profile.bandMode,
+            activePresetId = com.example.data.model.EqPreset.CUSTOM.id,
+            gains10 = profile.gains10,
+            parametricBands = profile.parametricBands,
+            bassBoostPercent = profile.bassBoostPercent,
+            virtualizerPercent = profile.virtualizerPercent,
+            preampDb = profile.preampDb,
+            limiterEnabled = profile.limiterEnabled,
+            autoEqProfileId = profile.autoEqProfileId,
+            importedAutoEqName = profile.importedAutoEqName,
+            importedAutoEqGains10 = profile.importedAutoEqGains10,
+        )
+        updateAudioFx(nextFx)
+        _messages.tryEmit(profile.name)
+    }
+
+    fun deleteCustomEqProfile(profileId: String) {
+        val updatedList = _uiState.value.settings.savedEqProfiles.filterNot { it.id == profileId }
+        _uiState.update { it.copy(settings = it.settings.copy(savedEqProfiles = updatedList)) }
+        viewModelScope.launch { preferences.setSavedEqProfiles(updatedList) }
+    }
+
+    fun emitMessage(text: String) {
+        _messages.tryEmit(text)
     }
 
     fun setSourceMode(mode: PlaybackSourceMode) {

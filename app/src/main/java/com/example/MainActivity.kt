@@ -40,6 +40,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,12 +54,16 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
+import com.example.localization.LocalAppStrings
+import com.example.localization.resolveAppStrings
 import com.example.ui.components.HardwareFmInfoSheet
 import com.example.ui.components.MiniPlayerBar
 import com.example.ui.navigation.AppDestination
 import com.example.ui.screens.CarAndFmScreen
+import com.example.ui.screens.EqualizerScreen
 import com.example.ui.screens.ExploreScreen
 import com.example.ui.screens.FavoritesScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TunerScreen
 import com.example.ui.theme.OndaLibreTheme
 import com.example.viewmodel.RadioViewModel
@@ -86,9 +91,14 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val appStrings = remember(state.settings.appLanguage) {
+        resolveAppStrings(state.settings.appLanguage)
+    }
 
     var currentDestination by rememberSaveable { mutableStateOf(AppDestination.TUNER) }
     var showAntennaSheet by rememberSaveable { mutableStateOf(false) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showEqualizer by rememberSaveable { mutableStateOf(false) }
 
     // Notification permission launcher on Android 13+ for rich background media controls
     val notificationLauncher = rememberLauncherForActivityResult(
@@ -115,10 +125,11 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
         }
     }
 
-    BackHandler(enabled = currentDestination != AppDestination.TUNER) {
+    BackHandler(enabled = !showSettings && !showEqualizer && currentDestination != AppDestination.TUNER) {
         currentDestination = AppDestination.TUNER
     }
 
+    CompositionLocalProvider(LocalAppStrings provides appStrings) {
     // Responsive check via BoxWithConstraints (no hardcoded Configuration width/height)
     androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
@@ -134,7 +145,7 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
                 )
             },
             bottomBar = {
-                if (!useRail) {
+                if (!useRail && !showSettings && !showEqualizer) {
                     Column(
                         modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars),
                     ) {
@@ -161,6 +172,12 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
                         ) {
                             AppDestination.entries.forEach { dest ->
                                 val selected = dest == currentDestination
+                                val localizedLabel = when (dest) {
+                                    AppDestination.TUNER -> appStrings.navTuner
+                                    AppDestination.FAVORITES -> appStrings.navFavorites
+                                    AppDestination.EXPLORE -> appStrings.navExplore
+                                    AppDestination.CAR_AND_FM -> appStrings.navCarFm
+                                }
                                 NavigationBarItem(
                                     selected = selected,
                                     onClick = { currentDestination = dest },
@@ -179,17 +196,17 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
                                             ) {
                                                 Icon(
                                                     imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                    contentDescription = dest.label,
+                                                    contentDescription = localizedLabel,
                                                 )
                                             }
                                         } else {
                                             Icon(
                                                 imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                contentDescription = dest.label,
+                                                contentDescription = localizedLabel,
                                             )
                                         }
                                     },
-                                    label = { Text(dest.label, maxLines = 1) },
+                                    label = { Text(localizedLabel, maxLines = 1) },
                                     colors = NavigationBarItemDefaults.colors(
                                         selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                         selectedTextColor = MaterialTheme.colorScheme.primary,
@@ -209,22 +226,28 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
                     .fillMaxSize()
                     .padding(innerPadding),
             ) {
-                if (useRail) {
+                if (useRail && !showSettings && !showEqualizer) {
                     NavigationRail(
                         containerColor = MaterialTheme.colorScheme.surface,
                     ) {
                         AppDestination.entries.forEach { dest ->
                             val selected = dest == currentDestination
+                            val localizedLabel = when (dest) {
+                                AppDestination.TUNER -> appStrings.navTuner
+                                AppDestination.FAVORITES -> appStrings.navFavorites
+                                AppDestination.EXPLORE -> appStrings.navExplore
+                                AppDestination.CAR_AND_FM -> appStrings.navCarFm
+                            }
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { currentDestination = dest },
                                 icon = {
                                     Icon(
                                         imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = dest.label,
+                                        contentDescription = localizedLabel,
                                     )
                                 },
-                                label = { Text(dest.label) },
+                                label = { Text(localizedLabel) },
                             )
                         }
                     }
@@ -258,6 +281,7 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
                                     viewModel.openSearch()
                                     currentDestination = AppDestination.EXPLORE
                                 },
+                                onOpenSettings = { showSettings = true },
                                 onDismissHandover = { viewModel.dismissHandoverBanner() },
                                 onClearError = { viewModel.clearPlaybackError() },
                             )
@@ -305,8 +329,45 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
                                     viewModel.refreshHardwareReport()
                                     showAntennaSheet = true
                                 },
+                                onOpenSettings = { showSettings = true },
                             )
                         }
+                    }
+
+                    // Overlay SettingsScreen (gear icon)
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showSettings && !showEqualizer,
+                        enter = fadeIn() + slideInVertically { it / 8 },
+                        exit = fadeOut() + slideOutVertically { it / 8 },
+                    ) {
+                        SettingsScreen(
+                            state = state,
+                            onBack = { showSettings = false },
+                            onSelectLanguage = { viewModel.setAppLanguage(it) },
+                            onSetChannelMode = { viewModel.setAudioChannelMode(it) },
+                            onOpenEqualizer = { showEqualizer = true },
+                            onSetCarMode = { viewModel.setCarModeLargeUi(it) },
+                            onSetDarkTheme = { viewModel.setDarkTheme(it) },
+                        )
+                    }
+
+                    // Overlay EqualizerScreen (audio studio)
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showEqualizer,
+                        enter = fadeIn() + slideInVertically { it / 8 },
+                        exit = fadeOut() + slideOutVertically { it / 8 },
+                    ) {
+                        EqualizerScreen(
+                            config = state.settings.audioFx,
+                            savedProfiles = state.settings.savedEqProfiles,
+                            capabilities = state.audioCapabilities,
+                            onBack = { showEqualizer = false },
+                            onUpdateConfig = { viewModel.updateAudioFx(it) },
+                            onSaveProfile = { viewModel.saveCustomEqProfile(it) },
+                            onApplyProfile = { viewModel.applyCustomEqProfile(it) },
+                            onDeleteProfile = { viewModel.deleteCustomEqProfile(it) },
+                            onShowMessage = { viewModel.emitMessage(it) },
+                        )
                     }
                 }
             }
@@ -318,5 +379,6 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
             report = state.hardwareReport,
             onDismiss = { showAntennaSheet = false },
         )
+    }
     }
 }

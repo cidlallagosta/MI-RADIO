@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Stop
@@ -69,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.RadioStation
+import com.example.localization.LocalAppStrings
 import com.example.ui.components.EqualizerBars
 import com.example.ui.components.FmFrequencyDial
 import com.example.ui.components.StationArtwork
@@ -90,10 +92,12 @@ fun TunerScreen(
     onOpenCarSettings: () -> Unit,
     onOpenExplore: () -> Unit,
     onOpenSearch: () -> Unit,
+    onOpenSettings: () -> Unit,
     onDismissHandover: () -> Unit,
     onClearError: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalAppStrings.current
     val carMode = state.settings.carModeLargeUi
     val current = state.currentStation
     val dialMarkers = (state.favorites + state.topStations)
@@ -167,21 +171,43 @@ fun TunerScreen(
                         )
                     }
 
-                    FilledTonalIconButton(
-                        onClick = onOpenSearch,
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.primary,
-                        ),
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("tuner_search_loupe_button"),
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = "Buscar emisora por nombre",
-                            modifier = Modifier.size(24.dp),
-                        )
+                        FilledTonalIconButton(
+                            onClick = onOpenSearch,
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.primary,
+                            ),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("tuner_search_loupe_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = strings.searchStationDesc,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+
+                        FilledTonalIconButton(
+                            onClick = onOpenSettings,
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            ),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("tuner_settings_gear_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = strings.settingsContentDesc,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
                     }
                 }
 
@@ -208,7 +234,7 @@ fun TunerScreen(
                                 modifier = Modifier.size(15.dp),
                             )
                             Text(
-                                text = "Sin auriculares",
+                                text = strings.noHeadphonesBadge,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.secondary,
                             )

@@ -3,32 +3,48 @@ package com.example.audio
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.MainActivity
 import com.example.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * Foreground background audio service using Media3 ExoPlayer + MediaSessionService.
  * Enables seamless loudspeaker, Bluetooth, and car stereo playback without wired
- * headphones, lockscreen controls, and live ICY stream RDS metadata reading.
+ * headphones, lockscreen controls, real-time Stereo/Mono DSP downmix, preamp/limiter,
+ * Android AudioFX equalizer/bass-boost/virtualizer, and live ICY RDS metadata reading.
  */
 @UnstableApi
 class RadioPlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
+    private val dspProcessor = RadioDspAudioProcessor()
+    private var effectsController: AudioEffectsController? = null
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        effectsController = AudioEffectsController(this)
+        dspProcessor.updateConfig(AudioEngineBridge.config.value)
 
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
             .setUserAgent("OndaLibreRadio/1.0 (Android; Media3)")
@@ -44,12 +60,40 @@ class RadioPlaybackService : MediaSessionService() {
             .setUsage(C.USAGE_MEDIA)
             .build()
 
-        val player = ExoPlayer.Builder(this)
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(false) // Ensure 16-bit PCM path for universal Mono/Stereo DSP
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(dspProcessor))
+                    .build()
+            }
+        }
+
+        val player = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+
+        player.addListener(object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                effectsController?.attach(audioSessionId, AudioEngineBridge.config.value)
+            }
+        })
+        effectsController?.attach(player.audioSessionId, AudioEngineBridge.config.value)
+
+        serviceScope.launch {
+            AudioEngineBridge.config.collect { fxConfig ->
+                dspProcessor.updateConfig(fxConfig)
+                effectsController?.attach(player.audioSessionId, fxConfig)
+            }
+        }
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -78,6 +122,9 @@ class RadioPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        serviceScope.cancel()
+        effectsController?.release()
+        effectsController = null
         mediaSession?.run {
             player.release()
             release()

@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">RADIO LIBRE</string>
+    <string name="tab_tuner">Tuner</string>
+    <string name="tab_favorites">Favorites</string>
+    <string name="tab_explore">Stations</string>
+    <string name="tab_settings">Car &amp; FM</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="stop">Stop</string>
+    <string name="favorite_add">Save to favorites</string>
+    <string name="favorite_remove">Remove from favorites</string>
+    <string name="favorites_limit_reached">You already have 40 favorite stations. Remove one to save another.</string>
+    <string name="antenna_free_mode">Headphone-free</string>
+    <string name="auto_follow_af">Auto AF tracking</string>
+    <string name="notification_channel_name">Radio Playback</string>
+    <string name="notification_channel_desc">RADIO LIBRE background and lock screen controls</string>
+</resources>

@@ -65,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.RadioStation
 import com.example.data.model.SpanishProvince
+import com.example.localization.LocalAppStrings
 import com.example.ui.components.EqualizerBars
 import com.example.ui.components.StationArtwork
 import com.example.viewmodel.ExploreMode
@@ -109,6 +110,7 @@ fun ExploreScreen(
     onRetryLoad: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalAppStrings.current
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
 
@@ -154,12 +156,12 @@ fun ExploreScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Emisoras",
+                        text = strings.exploreTitle,
                         style = MaterialTheme.typography.headlineLarge,
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                     Text(
-                        text = "Provincias de España y búsqueda directa",
+                        text = strings.exploreSubtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -276,7 +278,7 @@ fun ExploreScreen(
                     ) {
                         ExploreModeTab(
                             selected = state.exploreMode == ExploreMode.PROVINCES,
-                            label = "Por provincias",
+                            label = strings.exploreProvincesTab,
                             icon = Icons.Rounded.LocationOn,
                             onClick = { onExploreModeChange(ExploreMode.PROVINCES) },
                             modifier = Modifier
@@ -285,7 +287,7 @@ fun ExploreScreen(
                         )
                         ExploreModeTab(
                             selected = state.exploreMode == ExploreMode.TOP,
-                            label = "Destacadas",
+                            label = strings.exploreTopTab,
                             icon = Icons.Rounded.Public,
                             onClick = { onExploreModeChange(ExploreMode.TOP) },
                             modifier = Modifier
