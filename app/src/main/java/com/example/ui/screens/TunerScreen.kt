@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Stop
@@ -88,6 +89,7 @@ fun TunerScreen(
     onOpenAntennaInfo: () -> Unit,
     onOpenCarSettings: () -> Unit,
     onOpenExplore: () -> Unit,
+    onOpenSearch: () -> Unit,
     onDismissHandover: () -> Unit,
     onClearError: () -> Unit,
     modifier: Modifier = Modifier,
@@ -138,27 +140,53 @@ fun TunerScreen(
                 .padding(top = 8.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // Top bar: Wordmark + Antenna-free badge + Active Zone chip
-            Row(
+            // Top bar: Wordmark + Magnifying glass search button, with compact status pills below
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Column {
-                    Text(
-                        text = "RADIO LIBRE",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                    Text(
-                        text = if (state.settings.autoAfFollowEnabled) "AF Activo • ${state.activeZone.displayName}" else "Zona: ${state.activeZone.displayName}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "RADIO LIBRE",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = if (state.settings.autoAfFollowEnabled) "AF Activo • ${state.activeZone.displayName}" else "Zona: ${state.activeZone.displayName}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    FilledTonalIconButton(
+                        onClick = onOpenSearch,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.primary,
+                        ),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("tuner_search_loupe_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = "Buscar emisora por nombre",
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
                 }
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Surface(
@@ -169,7 +197,7 @@ fun TunerScreen(
                             .clickable(onClick = onOpenAntennaInfo),
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
@@ -180,7 +208,7 @@ fun TunerScreen(
                                 modifier = Modifier.size(15.dp),
                             )
                             Text(
-                                text = "Sin cable",
+                                text = "Sin auriculares",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.secondary,
                             )
@@ -195,9 +223,9 @@ fun TunerScreen(
                             .clickable(onClick = onOpenCarSettings),
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             Icon(
                                 imageVector = if (state.zoneTracking.isTrackingActive) Icons.Rounded.GpsFixed else Icons.Rounded.LocationOn,
@@ -206,10 +234,11 @@ fun TunerScreen(
                                 modifier = Modifier.size(15.dp),
                             )
                             Text(
-                                text = state.activeZone.displayName.take(9),
+                                text = state.activeZone.displayName,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }

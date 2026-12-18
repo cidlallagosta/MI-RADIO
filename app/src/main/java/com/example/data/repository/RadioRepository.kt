@@ -5,7 +5,11 @@ import com.example.data.local.FavoriteStationEntity
 import com.example.data.model.FmRegionalDirectory
 import com.example.data.model.FmZone
 import com.example.data.model.RadioStation
+import com.example.data.model.SpanishProvince
+import com.example.data.model.SpanishProvincesDirectory
 import com.example.data.remote.RadioBrowserClient
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -14,6 +18,11 @@ sealed class FavoriteResult {
     data object Removed : FavoriteResult()
     data object LimitReached : FavoriteResult()
 }
+
+data class ProvinceStationsResult(
+    val localStations: List<RadioStation>,
+    val regionalStations: List<RadioStation>,
+)
 
 class RadioRepository(
     private val favoriteDao: FavoriteStationDao,
@@ -108,6 +117,94 @@ class RadioRepository(
         )
         return deduplicateAndSort(
             dtos.mapNotNull { it.toDomain(zone) }
+        )
+    }
+
+    /**
+     * Fetches real live Spanish radio stations for a specific province.
+     * Combines name-based provincial queries with state/autonomous-community matches
+     * and enriches frequencies using the closest FM repeater zone.
+     */
+    suspend fun fetchStationsByProvince(
+        province: SpanishProvince,
+        zone: FmZone = FmRegionalDirectory.findNearestZone(province.latitude, province.longitude),
+    ): ProvinceStationsResult = coroutineScope {
+        val primaryName = province.searchTerms.firstOrNull() ?: province.name
+        val primaryState = province.stateAliases.firstOrNull() ?: province.community
+
+        val byNameDeferred = async {
+            runCatching {
+                apiClient.searchWithFallback(
+                    name = primaryName,
+                    countryCode = "ES",
+                    limit = 60,
+                )
+            }.getOrDefault(emptyList())
+        }
+        val byStateDeferred = async {
+            runCatching {
+                apiClient.searchWithFallback(
+                    state = primaryState,
+                    countryCode = "ES",
+                    limit = 80,
+                )
+            }.getOrDefault(emptyList())
+        }
+        val nationalDeferred = async {
+            runCatching {
+                apiClient.searchWithFallback(
+                    countryCode = "ES",
+                    limit = 40,
+                )
+            }.getOrDefault(emptyList())
+        }
+
+        val normTerms = (listOf(province.name) + province.searchTerms)
+            .map { SpanishProvincesDirectory.normalize(it) }
+            .filter { it.isNotBlank() }
+        val normStates = (listOf(province.community) + province.stateAliases)
+            .map { SpanishProvincesDirectory.normalize(it) }
+            .filter { it.isNotBlank() }
+
+        val byNameStations = byNameDeferred.await().mapNotNull { it.toDomain(zone) }
+        val byStateStations = byStateDeferred.await().mapNotNull { it.toDomain(zone) }
+        val nationalFallback = nationalDeferred.await().mapNotNull { it.toDomain(zone) }
+
+        if (byNameStations.isEmpty() && byStateStations.isEmpty() && nationalFallback.isEmpty()) {
+            throw IllegalStateException("No se pudo conectar al directorio de emisoras.")
+        }
+
+        val allCombined = deduplicateAndSort(byNameStations + byStateStations)
+
+        val localMatches = allCombined.filter { station ->
+            val normName = SpanishProvincesDirectory.normalize(station.name)
+            val normState = SpanishProvincesDirectory.normalize(station.state)
+            val normTags = SpanishProvincesDirectory.normalize(station.tags)
+            normTerms.any { term ->
+                normName.contains(term) || normState.contains(term) || normTags.contains(term)
+            }
+        }
+
+        val localUrls = localMatches.map { it.streamUrl.lowercase() }.toSet()
+
+        val stateExtras = allCombined.filter { station ->
+            val key = station.streamUrl.lowercase()
+            if (key in localUrls) return@filter false
+            val normState = SpanishProvincesDirectory.normalize(station.state)
+            normState.isNotBlank() && normStates.any { normState.contains(it) }
+        }
+
+        val usedUrls = localUrls + stateExtras.map { it.streamUrl.lowercase() }.toSet()
+        val nationalChains = deduplicateAndSort(nationalFallback).filter { station ->
+            station.streamUrl.lowercase() !in usedUrls
+        }.take(24)
+
+        val regionalList = (stateExtras.take(20) + nationalChains)
+            .distinctBy { it.streamUrl.lowercase() }
+
+        ProvinceStationsResult(
+            localStations = localMatches,
+            regionalStations = regionalList,
         )
     }
 

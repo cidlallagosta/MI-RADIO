@@ -254,6 +254,10 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
                                 },
                                 onOpenCarSettings = { currentDestination = AppDestination.CAR_AND_FM },
                                 onOpenExplore = { currentDestination = AppDestination.EXPLORE },
+                                onOpenSearch = {
+                                    viewModel.openSearch()
+                                    currentDestination = AppDestination.EXPLORE
+                                },
                                 onDismissHandover = { viewModel.dismissHandoverBanner() },
                                 onClearError = { viewModel.clearPlaybackError() },
                             )
@@ -269,8 +273,20 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
                             AppDestination.EXPLORE -> ExploreScreen(
                                 state = state,
                                 onSearchQueryChange = { viewModel.onSearchQueryChanged(it) },
+                                onToggleSearch = { viewModel.toggleSearch() },
+                                onCloseSearch = { viewModel.closeSearch() },
+                                onSubmitSearch = { viewModel.submitSearchNow() },
                                 onGenreTagSelect = { viewModel.onGenreTagSelected(it) },
                                 onCountryFilterChange = { viewModel.setCountryFilter(it) },
+                                onExploreModeChange = { viewModel.setExploreMode(it) },
+                                onProvinceFilterChange = { viewModel.onProvinceFilterChanged(it) },
+                                onCommunitySelect = { viewModel.onCommunityFilterSelected(it) },
+                                onSelectProvince = { viewModel.selectProvince(it) },
+                                onClearProvince = { viewModel.clearSelectedProvince() },
+                                onPinProvinceZone = { viewModel.pinProvinceAsZone(it) },
+                                onRetryProvince = {
+                                    state.selectedProvince?.let { viewModel.loadStationsForProvince(it) }
+                                },
                                 onPlayStation = playStationWithNotifCheck,
                                 onToggleFavorite = { viewModel.toggleFavorite(it) },
                                 onRetryLoad = { viewModel.loadTopStations() },

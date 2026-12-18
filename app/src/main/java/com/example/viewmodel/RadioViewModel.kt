@@ -16,6 +16,7 @@ import com.example.data.model.FmRegionalDirectory
 import com.example.data.model.FmZone
 import com.example.data.model.PlaybackSourceMode
 import com.example.data.model.RadioStation
+import com.example.data.model.SpanishProvince
 import com.example.data.repository.FavoriteResult
 import com.example.data.repository.RadioRepository
 import com.example.location.ZoneTracker
@@ -33,6 +34,11 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+enum class ExploreMode {
+    PROVINCES,
+    TOP,
+}
+
 data class RadioUiState(
     val settings: RadioUserSettings = RadioUserSettings(),
     val activeZone: FmZone = FmRegionalDirectory.defaultZone,
@@ -48,6 +54,16 @@ data class RadioUiState(
     val stationLoadError: String? = null,
     val searchQuery: String = "",
     val selectedGenreTag: String = "",
+    val isSearchExpanded: Boolean = false,
+    val searchFocusToken: Int = 0,
+    val exploreMode: ExploreMode = ExploreMode.PROVINCES,
+    val selectedProvince: SpanishProvince? = null,
+    val selectedCommunity: String = "",
+    val provinceFilterQuery: String = "",
+    val provinceLocalStations: List<RadioStation> = emptyList(),
+    val provinceRegionalStations: List<RadioStation> = emptyList(),
+    val isLoadingProvince: Boolean = false,
+    val provinceLoadError: String? = null,
     val dialFrequencyMhz: Float = 93.9f,
     val lastHandoverEvent: AfHandoverEvent? = null,
 ) {
@@ -74,6 +90,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     private var searchJob: Job? = null
+    private var provinceJob: Job? = null
     private var lastAutoZoneId: String? = null
 
     init {
@@ -133,6 +150,18 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                             presetSlot = favUuids[it.uuid],
                         )
                     }
+                    val updatedProvinceLocal = state.provinceLocalStations.map {
+                        it.copy(
+                            isFavorite = it.uuid in favUuids,
+                            presetSlot = favUuids[it.uuid],
+                        )
+                    }
+                    val updatedProvinceRegional = state.provinceRegionalStations.map {
+                        it.copy(
+                            isFavorite = it.uuid in favUuids,
+                            presetSlot = favUuids[it.uuid],
+                        )
+                    }
                     val updatedCurrent = state.currentStation?.let { cur ->
                         cur.copy(
                             isFavorite = cur.uuid in favUuids,
@@ -143,6 +172,8 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                         favorites = favorites,
                         topStations = updatedTop,
                         searchResults = updatedSearch,
+                        provinceLocalStations = updatedProvinceLocal,
+                        provinceRegionalStations = updatedProvinceRegional,
                         currentStation = updatedCurrent,
                     )
                 }
@@ -322,11 +353,51 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun onSearchQueryChanged(query: String) {
-        _uiState.update { it.copy(searchQuery = query) }
+    fun openSearch() {
+        _uiState.update {
+            it.copy(
+                isSearchExpanded = true,
+                searchFocusToken = it.searchFocusToken + 1,
+            )
+        }
+    }
+
+    fun closeSearch() {
+        searchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                isSearchExpanded = false,
+                searchQuery = "",
+                searchResults = emptyList(),
+                isSearching = false,
+            )
+        }
+    }
+
+    fun toggleSearch() {
+        if (_uiState.value.isSearchExpanded) {
+            if (_uiState.value.searchQuery.isNotBlank()) {
+                submitSearchNow()
+            } else {
+                closeSearch()
+            }
+        } else {
+            openSearch()
+        }
+    }
+
+    fun submitSearchNow() {
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
-            delay(380)
+            executeSearch(_uiState.value.searchQuery, _uiState.value.selectedGenreTag)
+        }
+    }
+
+    fun onSearchQueryChanged(query: String) {
+        _uiState.update { it.copy(searchQuery = query, isSearchExpanded = true) }
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            delay(360)
             executeSearch(query, _uiState.value.selectedGenreTag)
         }
     }
@@ -338,6 +409,93 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         searchJob = viewModelScope.launch {
             executeSearch(_uiState.value.searchQuery, next)
         }
+    }
+
+    fun setExploreMode(mode: ExploreMode) {
+        _uiState.update { it.copy(exploreMode = mode) }
+    }
+
+    fun onProvinceFilterChanged(query: String) {
+        _uiState.update { it.copy(provinceFilterQuery = query) }
+    }
+
+    fun onCommunityFilterSelected(community: String) {
+        val next = if (_uiState.value.selectedCommunity == community) "" else community
+        _uiState.update { it.copy(selectedCommunity = next) }
+    }
+
+    fun selectProvince(province: SpanishProvince) {
+        _uiState.update {
+            it.copy(
+                selectedProvince = province,
+                exploreMode = ExploreMode.PROVINCES,
+                isSearchExpanded = false,
+                searchQuery = "",
+                searchResults = emptyList(),
+            )
+        }
+        loadStationsForProvince(province)
+    }
+
+    fun clearSelectedProvince() {
+        provinceJob?.cancel()
+        _uiState.update {
+            it.copy(
+                selectedProvince = null,
+                provinceLocalStations = emptyList(),
+                provinceRegionalStations = emptyList(),
+                isLoadingProvince = false,
+                provinceLoadError = null,
+            )
+        }
+    }
+
+    fun loadStationsForProvince(province: SpanishProvince) {
+        provinceJob?.cancel()
+        provinceJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isLoadingProvince = true,
+                    provinceLoadError = null,
+                    provinceLocalStations = emptyList(),
+                    provinceRegionalStations = emptyList(),
+                )
+            }
+            val zone = FmRegionalDirectory.findNearestZone(province.latitude, province.longitude)
+            runCatching {
+                val result = repository.fetchStationsByProvince(province, zone)
+                val favMap = _uiState.value.favorites.associate { it.uuid to it.presetSlot }
+                val localFav = result.localStations.map {
+                    it.copy(isFavorite = it.uuid in favMap, presetSlot = favMap[it.uuid])
+                }
+                val regionalFav = result.regionalStations.map {
+                    it.copy(isFavorite = it.uuid in favMap, presetSlot = favMap[it.uuid])
+                }
+                _uiState.update {
+                    it.copy(
+                        provinceLocalStations = localFav,
+                        provinceRegionalStations = regionalFav,
+                        isLoadingProvince = false,
+                        provinceLoadError = if (localFav.isEmpty() && regionalFav.isEmpty()) {
+                            "No se encontraron emisoras disponibles para ${province.name}."
+                        } else null,
+                    )
+                }
+            }.onFailure {
+                _uiState.update {
+                    it.copy(
+                        isLoadingProvince = false,
+                        provinceLoadError = "No se pudieron cargar las emisoras de ${province.name}. Comprueba tu conexión y pulsa Reintentar.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun pinProvinceAsZone(province: SpanishProvince) {
+        val zone = FmRegionalDirectory.findNearestZone(province.latitude, province.longitude)
+        selectManualZone(zone)
+        _messages.tryEmit("Zona FM ajustada a ${zone.displayName} (${province.name})")
     }
 
     private suspend fun executeSearch(query: String, tag: String) {
