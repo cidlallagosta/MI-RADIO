@@ -1,0 +1,8 @@
+{
+  "name": "RADIO LIBRE",
+  "description": "Radio FM y por internet sin necesidad de auriculares como antena, con seguimiento automático de emisora por zona en coche y hasta 40 favoritas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

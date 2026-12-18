@@ -1,0 +1,720 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.GpsFixed
+import androidx.compose.material.icons.rounded.HeadsetOff
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.model.RadioStation
+import com.example.ui.components.EqualizerBars
+import com.example.ui.components.FmFrequencyDial
+import com.example.ui.components.StationArtwork
+import com.example.viewmodel.RadioUiState
+import java.util.Locale
+
+@Composable
+fun TunerScreen(
+    state: RadioUiState,
+    onTogglePlayPause: () -> Unit,
+    onStop: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onToggleFavorite: (RadioStation) -> Unit,
+    onDialChange: (Float, Boolean) -> Unit,
+    onPlayStation: (RadioStation) -> Unit,
+    onRetryLoad: () -> Unit,
+    onOpenAntennaInfo: () -> Unit,
+    onOpenCarSettings: () -> Unit,
+    onOpenExplore: () -> Unit,
+    onDismissHandover: () -> Unit,
+    onClearError: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val carMode = state.settings.carModeLargeUi
+    val current = state.currentStation
+    val dialMarkers = (state.favorites + state.topStations)
+        .mapNotNull { it.fmFrequencyMhz }
+        .distinct()
+    val quickPicks = if (state.favorites.isNotEmpty()) state.favorites.take(12) else state.topStations.take(10)
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
+        // Atmospheric night-highway hero image softly faded into the background
+        Image(
+            painter = painterResource(R.drawable.img_radio_horizon_1797617238968),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            alpha = if (state.settings.darkThemeEnabled) 0.42f else 0.16f,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(280.dp),
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(290.dp)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            MaterialTheme.colorScheme.background.copy(alpha = 0.25f),
+                            MaterialTheme.colorScheme.background.copy(alpha = 0.78f),
+                            MaterialTheme.colorScheme.background,
+                        ),
+                    ),
+                ),
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(top = 8.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            // Top bar: Wordmark + Antenna-free badge + Active Zone chip
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column {
+                    Text(
+                        text = "RADIO LIBRE",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    Text(
+                        text = if (state.settings.autoAfFollowEnabled) "AF Activo • ${state.activeZone.displayName}" else "Zona: ${state.activeZone.displayName}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier
+                            .testTag("antenna_free_badge")
+                            .clickable(onClick = onOpenAntennaInfo),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.HeadsetOff,
+                                contentDescription = "Sin auriculares",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = "Sin cable",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .testTag("zone_chip_button")
+                            .clickable(onClick = onOpenCarSettings),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (state.zoneTracking.isTrackingActive) Icons.Rounded.GpsFixed else Icons.Rounded.LocationOn,
+                                contentDescription = "Zona de cobertura FM",
+                                tint = if (state.zoneTracking.isTrackingActive) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = state.activeZone.displayName.take(9),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // AF Handover notification banner (appears when zone changes while driving)
+            AnimatedVisibility(
+                visible = state.lastHandoverEvent != null,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                state.lastHandoverEvent?.let { event ->
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SwapHoriz,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "AF ajustada • ${event.fromZone} → ${event.toZone}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                                val freqText = event.newFrequencyMhz?.let {
+                                    "Nueva frecuencia local: ${String.format(Locale.US, "%.1f MHz", it)}"
+                                } ?: "Mantenemos la señal digital estable en tu nueva zona."
+                                Text(
+                                    text = freqText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                                )
+                            }
+                            IconButton(onClick = onDismissHandover) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Cerrar aviso",
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Main RDS Station Name Display Card
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                tonalElevation = 4.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        width = 1.dp,
+                        color = if (state.playback.isPlaying) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        },
+                        shape = RoundedCornerShape(24.dp),
+                    ),
+            ) {
+                if (current != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(if (carMode) 20.dp else 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            StationArtwork(
+                                faviconUrl = current.faviconUrl,
+                                stationName = current.name,
+                                cornerRadius = 18.dp,
+                                highlightBorder = state.playback.isPlaying,
+                                modifier = Modifier.size(if (carMode) 82.dp else 72.dp),
+                            )
+
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (state.playback.isPlaying) {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                        },
+                                    ) {
+                                        Text(
+                                            text = if (state.playback.isBuffering) "SINTONIZANDO…"
+                                            else if (state.playback.isPlaying) "EN DIRECTO"
+                                            else "LISTA",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (state.playback.isPlaying) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        )
+                                    }
+
+                                    current.presetSlot?.let { slot ->
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                                        ) {
+                                            Text(
+                                                text = "MEM #${slot.toString().padStart(2, '0')}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Huge prominent station name (RDS primary display)
+                                Text(
+                                    text = current.name,
+                                    style = if (carMode) {
+                                        MaterialTheme.typography.displayMedium
+                                    } else {
+                                        MaterialTheme.typography.headlineLarge
+                                    },
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+
+                        // Live RDS / ICY title & equalizer row
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                EqualizerBars(
+                                    isPlaying = state.playback.isPlaying && !state.playback.isBuffering,
+                                    height = 18.dp,
+                                    barColor = if (state.playback.isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = state.playback.liveIcyTitle
+                                            ?: current.primaryGenre,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            append(current.displayFrequencyWithUnit)
+                                            append(" • ")
+                                            append(current.qualityLabel)
+                                            if (current.state.isNotBlank()) {
+                                                append(" • ")
+                                                append(current.state)
+                                            }
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onToggleFavorite(current) },
+                                    modifier = Modifier.testTag("tuner_favorite_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = if (state.isCurrentFavorite) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                                        contentDescription = if (state.isCurrentFavorite) "Quitar de favoritas" else "Guardar en favoritas",
+                                        tint = if (state.isCurrentFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(26.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else if (state.isLoadingStations) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(28.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Column {
+                            Text(
+                                text = "Buscando emisoras FM en directo…",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Conectando sin necesidad de auriculares",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = state.stationLoadError ?: "Selecciona una emisora para empezar",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = onRetryLoad, modifier = Modifier.testTag("retry_load_button")) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Reintentar")
+                            }
+                            TextButton(onClick = onOpenExplore) {
+                                Text("Ver emisoras")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Playback error inline alert
+            AnimatedVisibility(visible = state.playback.errorMessage != null) {
+                state.playback.errorMessage?.let { err ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = err,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(onClick = onClearError) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Cerrar error",
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Interactive FM Frequency Dial
+            FmFrequencyDial(
+                frequencyMhz = state.dialFrequencyMhz,
+                stationMarkers = dialMarkers,
+                onFrequencyChange = onDialChange,
+            )
+
+            // Large Automotive-Grade Transport Controls
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilledTonalIconButton(
+                    onClick = onStop,
+                    enabled = state.playback.isPlaying || state.playback.isBuffering,
+                    modifier = Modifier
+                        .size(if (carMode) 56.dp else 48.dp)
+                        .testTag("tuner_stop_button"),
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Stop,
+                        contentDescription = "Detener emisión",
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+
+                FilledTonalIconButton(
+                    onClick = onPrevious,
+                    modifier = Modifier
+                        .size(if (carMode) 64.dp else 54.dp)
+                        .testTag("tuner_prev_button"),
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipPrevious,
+                        contentDescription = "Emisora anterior",
+                        modifier = Modifier.size(32.dp),
+                    )
+                }
+
+                FilledIconButton(
+                    onClick = onTogglePlayPause,
+                    modifier = Modifier
+                        .size(if (carMode) 84.dp else 72.dp)
+                        .testTag("tuner_play_pause_button"),
+                    shape = CircleShape,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                ) {
+                    if (state.playback.isBuffering) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(30.dp),
+                            strokeWidth = 3.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (state.playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (state.playback.isPlaying) "Pausar" else "Reproducir",
+                            modifier = Modifier.size(if (carMode) 44.dp else 38.dp),
+                        )
+                    }
+                }
+
+                FilledTonalIconButton(
+                    onClick = onNext,
+                    modifier = Modifier
+                        .size(if (carMode) 64.dp else 54.dp)
+                        .testTag("tuner_next_button"),
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipNext,
+                        contentDescription = "Siguiente emisora",
+                        modifier = Modifier.size(32.dp),
+                    )
+                }
+
+                FilledTonalIconButton(
+                    onClick = { current?.let(onToggleFavorite) },
+                    enabled = current != null,
+                    modifier = Modifier
+                        .size(if (carMode) 56.dp else 48.dp)
+                        .testTag("tuner_heart_action"),
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = if (state.isCurrentFavorite) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        contentColor = if (state.isCurrentFavorite) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                    ),
+                ) {
+                    Icon(
+                        imageVector = if (state.isCurrentFavorite) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                        contentDescription = if (state.isCurrentFavorite) "Quitar favorita" else "Añadir favorita",
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
+
+            // Quick Preset Buttons Strip (like a car head-unit memory row)
+            if (quickPicks.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (state.favorites.isNotEmpty()) {
+                                "Memorias rápidas (${state.favoriteCount}/40)"
+                            } else {
+                                "Emisoras destacadas en ${state.activeZone.displayName}"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        TextButton(onClick = onOpenExplore) {
+                            Text("Ver todas")
+                        }
+                    }
+
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(end = 8.dp),
+                    ) {
+                        items(quickPicks, key = { it.uuid }) { station ->
+                            val isSelected = station.uuid == current?.uuid
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainer
+                                },
+                                modifier = Modifier
+                                    .width(if (carMode) 156.dp else 138.dp)
+                                    .border(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant
+                                        },
+                                        shape = RoundedCornerShape(16.dp),
+                                    )
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable { onPlayStation(station) },
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = station.presetSlot?.let {
+                                                "#${it.toString().padStart(2, '0')}"
+                                            } ?: "FM",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                                        )
+                                        Text(
+                                            text = station.displayFrequency,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.Bold,
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Text(
+                                        text = station.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

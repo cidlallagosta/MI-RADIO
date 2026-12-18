@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">RADIO LIBRE</string>
+    <string name="tab_tuner">Sintonizador</string>
+    <string name="tab_favorites">Favoritas</string>
+    <string name="tab_explore">Emisoras</string>
+    <string name="tab_settings">Coche y FM</string>
+    <string name="play">Reproducir</string>
+    <string name="pause">Pausar</string>
+    <string name="stop">Detener</string>
+    <string name="favorite_add">Guardar en favoritas</string>
+    <string name="favorite_remove">Quitar de favoritas</string>
+    <string name="favorites_limit_reached">Ya tienes 40 emisoras favoritas. Elimina una para guardar otra.</string>
+    <string name="antenna_free_mode">Sin auriculares</string>
+    <string name="auto_follow_af">Seguimiento AF en coche</string>
+    <string name="notification_channel_name">Reproducción de Radio</string>
+    <string name="notification_channel_desc">Controles de RADIO LIBRE en segundo plano y pantalla de bloqueo</string>
+</resources>

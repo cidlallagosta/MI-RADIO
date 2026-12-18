@@ -1,0 +1,522 @@
+package com.example.viewmodel
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.media3.common.util.UnstableApi
+import com.example.audio.PlaybackUiState
+import com.example.audio.RadioPlayerController
+import com.example.data.local.RadioDatabase
+import com.example.data.local.RadioPreferences
+import com.example.data.local.RadioUserSettings
+import com.example.data.model.AfHandoverEvent
+import com.example.data.model.FmHardwareDetector
+import com.example.data.model.FmHardwareReport
+import com.example.data.model.FmRegionalDirectory
+import com.example.data.model.FmZone
+import com.example.data.model.PlaybackSourceMode
+import com.example.data.model.RadioStation
+import com.example.data.repository.FavoriteResult
+import com.example.data.repository.RadioRepository
+import com.example.location.ZoneTracker
+import com.example.location.ZoneTrackingState
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class RadioUiState(
+    val settings: RadioUserSettings = RadioUserSettings(),
+    val activeZone: FmZone = FmRegionalDirectory.defaultZone,
+    val zoneTracking: ZoneTrackingState = ZoneTrackingState(),
+    val hardwareReport: FmHardwareReport? = null,
+    val topStations: List<RadioStation> = emptyList(),
+    val searchResults: List<RadioStation> = emptyList(),
+    val favorites: List<RadioStation> = emptyList(),
+    val currentStation: RadioStation? = null,
+    val playback: PlaybackUiState = PlaybackUiState(),
+    val isLoadingStations: Boolean = true,
+    val isSearching: Boolean = false,
+    val stationLoadError: String? = null,
+    val searchQuery: String = "",
+    val selectedGenreTag: String = "",
+    val dialFrequencyMhz: Float = 93.9f,
+    val lastHandoverEvent: AfHandoverEvent? = null,
+) {
+    val favoriteCount: Int get() = favorites.size
+    val isCurrentFavorite: Boolean
+        get() = currentStation?.let { cur -> favorites.any { it.uuid == cur.uuid } } ?: false
+    val currentFavoriteSlot: Int?
+        get() = currentStation?.let { cur -> favorites.firstOrNull { it.uuid == cur.uuid }?.presetSlot }
+}
+
+@UnstableApi
+class RadioViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val database = RadioDatabase.getInstance(application)
+    private val repository = RadioRepository(database.favoriteStationDao())
+    private val preferences = RadioPreferences(application)
+    private val playerController = RadioPlayerController(application)
+    private val zoneTracker = ZoneTracker(application)
+
+    private val _uiState = MutableStateFlow(RadioUiState())
+    val uiState: StateFlow<RadioUiState> = _uiState.asStateFlow()
+
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val messages: SharedFlow<String> = _messages.asSharedFlow()
+
+    private var searchJob: Job? = null
+    private var lastAutoZoneId: String? = null
+
+    init {
+        playerController.connect()
+        refreshHardwareReport()
+        observeSettingsAndFavorites()
+        observePlayback()
+        observeZoneTracking()
+        loadTopStations()
+    }
+
+    private fun observeSettingsAndFavorites() {
+        viewModelScope.launch {
+            preferences.settingsFlow.collect { settings ->
+                val manualZone = settings.manualZoneId?.let { id ->
+                    FmRegionalDirectory.zones.firstOrNull { it.id == id }
+                }
+                val newActiveZone = manualZone
+                    ?: _uiState.value.zoneTracking.detectedZone
+                    ?: FmRegionalDirectory.defaultZone
+
+                val prevCountry = _uiState.value.settings.countryCodeFilter
+                _uiState.update { state ->
+                    state.copy(
+                        settings = settings,
+                        activeZone = newActiveZone,
+                    )
+                }
+
+                if (settings.autoAfFollowEnabled && _uiState.value.zoneTracking.hasLocationPermission) {
+                    zoneTracker.startTracking()
+                }
+                if (prevCountry != settings.countryCodeFilter) {
+                    loadTopStations(countryCode = settings.countryCodeFilter)
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            combine(
+                repository.observeFavoriteEntities(),
+                _uiState.mapActiveZone(),
+            ) { entities, zone ->
+                entities.map { it.toDomain(zone) }
+            }.collect { favorites ->
+                val favUuids = favorites.associate { it.uuid to it.presetSlot }
+                _uiState.update { state ->
+                    val updatedTop = state.topStations.map {
+                        it.copy(
+                            isFavorite = it.uuid in favUuids,
+                            presetSlot = favUuids[it.uuid],
+                        )
+                    }
+                    val updatedSearch = state.searchResults.map {
+                        it.copy(
+                            isFavorite = it.uuid in favUuids,
+                            presetSlot = favUuids[it.uuid],
+                        )
+                    }
+                    val updatedCurrent = state.currentStation?.let { cur ->
+                        cur.copy(
+                            isFavorite = cur.uuid in favUuids,
+                            presetSlot = favUuids[cur.uuid],
+                        )
+                    }
+                    state.copy(
+                        favorites = favorites,
+                        topStations = updatedTop,
+                        searchResults = updatedSearch,
+                        currentStation = updatedCurrent,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun StateFlow<RadioUiState>.mapActiveZone() =
+        kotlinx.coroutines.flow.flow {
+            var last: FmZone? = null
+            collect { state ->
+                if (state.activeZone != last) {
+                    last = state.activeZone
+                    emit(state.activeZone)
+                }
+            }
+        }.distinctUntilChanged()
+
+    private fun observePlayback() {
+        viewModelScope.launch {
+            playerController.state.collect { playback ->
+                _uiState.update { it.copy(playback = playback) }
+            }
+        }
+    }
+
+    private fun observeZoneTracking() {
+        viewModelScope.launch {
+            zoneTracker.state.collect { tracking ->
+                val prevZone = _uiState.value.activeZone
+                val manualId = _uiState.value.settings.manualZoneId
+                val nextZone = if (manualId != null) {
+                    FmRegionalDirectory.zones.firstOrNull { it.id == manualId } ?: prevZone
+                } else {
+                    tracking.detectedZone ?: prevZone
+                }
+
+                _uiState.update { it.copy(zoneTracking = tracking, activeZone = nextZone) }
+
+                if (
+                    manualId == null &&
+                    tracking.detectedZone != null &&
+                    tracking.detectedZone.id != lastAutoZoneId
+                ) {
+                    val isInitial = lastAutoZoneId == null
+                    lastAutoZoneId = tracking.detectedZone.id
+                    if (!isInitial && _uiState.value.settings.autoAfFollowEnabled) {
+                        handleZoneHandover(prevZone, tracking.detectedZone)
+                    } else {
+                        reEnrichStationsForZone(tracking.detectedZone)
+                    }
+                }
+            }
+        }
+    }
+
+    fun refreshHardwareReport() {
+        val report = FmHardwareDetector.inspect(getApplication())
+        _uiState.update { it.copy(hardwareReport = report) }
+    }
+
+    fun onLocationPermissionResult(granted: Boolean) {
+        zoneTracker.refreshPermissionState()
+        if (granted) {
+            zoneTracker.startTracking()
+            _messages.tryEmit("Ubicación activa: seguimiento AF en carretera listo.")
+        } else {
+            _messages.tryEmit("Puedes elegir tu provincia manualmente en Coche y FM.")
+        }
+    }
+
+    fun startLocationTrackingIfPermitted() {
+        if (zoneTracker.checkPermission()) {
+            zoneTracker.startTracking()
+        }
+    }
+
+    fun selectManualZone(zone: FmZone?) {
+        val prevZone = _uiState.value.activeZone
+        viewModelScope.launch {
+            preferences.setManualZoneId(zone?.id)
+            val targetZone = zone ?: _uiState.value.zoneTracking.detectedZone
+                ?: FmRegionalDirectory.defaultZone
+            _uiState.update { it.copy(activeZone = targetZone) }
+            if (targetZone.id != prevZone.id) {
+                handleZoneHandover(prevZone, targetZone)
+            } else {
+                reEnrichStationsForZone(targetZone)
+            }
+        }
+    }
+
+    private fun handleZoneHandover(fromZone: FmZone, toZone: FmZone) {
+        reEnrichStationsForZone(toZone)
+        val current = _uiState.value.currentStation ?: return
+        val newFreq = FmRegionalDirectory.frequencyForChain(current.chainId, toZone)
+        val updatedCurrent = current.copy(fmFrequencyMhz = newFreq ?: current.fmFrequencyMhz)
+
+        _uiState.update { state ->
+            state.copy(
+                currentStation = updatedCurrent,
+                dialFrequencyMhz = updatedCurrent.fmFrequencyMhz ?: state.dialFrequencyMhz,
+                lastHandoverEvent = AfHandoverEvent(
+                    stationName = updatedCurrent.name,
+                    fromZone = fromZone.displayName,
+                    toZone = toZone.displayName,
+                    newFrequencyMhz = newFreq,
+                ),
+            )
+        }
+        playerController.updateStationMetadata(updatedCurrent)
+
+        if (newFreq != null) {
+            val formatted = String.format(java.util.Locale.US, "%.1f MHz", newFreq)
+            _messages.tryEmit("AF ${toZone.displayName}: ${updatedCurrent.name} → $formatted")
+        }
+
+        // If playback had an error, attempt strongest regional stream match automatically
+        if (_uiState.value.playback.errorMessage != null) {
+            viewModelScope.launch {
+                val match = repository.findStrongestRegionalMatch(updatedCurrent, toZone)
+                if (match != null) {
+                    playStation(match)
+                }
+            }
+        }
+    }
+
+    private fun reEnrichStationsForZone(zone: FmZone) {
+        _uiState.update { state ->
+            state.copy(
+                topStations = state.topStations.map { FmRegionalDirectory.enrichForZone(it, zone) },
+                searchResults = state.searchResults.map { FmRegionalDirectory.enrichForZone(it, zone) },
+                currentStation = state.currentStation?.let { FmRegionalDirectory.enrichForZone(it, zone) },
+            )
+        }
+    }
+
+    fun loadTopStations(countryCode: String = _uiState.value.settings.countryCodeFilter) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingStations = true, stationLoadError = null) }
+            runCatching {
+                val favMap = _uiState.value.favorites.associate { it.uuid to it.presetSlot }
+                val fetched = repository.fetchTopStations(
+                    countryCode = countryCode,
+                    zone = _uiState.value.activeZone,
+                    limit = 90,
+                ).map { station ->
+                    station.copy(
+                        isFavorite = station.uuid in favMap,
+                        presetSlot = favMap[station.uuid],
+                    )
+                }
+                val selected = _uiState.value.currentStation ?: run {
+                    val lastUuid = _uiState.value.settings.lastStationUuid
+                    fetched.firstOrNull { it.uuid == lastUuid }
+                        ?: _uiState.value.favorites.firstOrNull()
+                        ?: fetched.firstOrNull()
+                }
+                _uiState.update { state ->
+                    state.copy(
+                        topStations = fetched,
+                        currentStation = selected,
+                        dialFrequencyMhz = selected?.fmFrequencyMhz ?: state.dialFrequencyMhz,
+                        isLoadingStations = false,
+                        stationLoadError = if (fetched.isEmpty()) "No se encontraron emisoras para esta región." else null,
+                    )
+                }
+            }.onFailure {
+                _uiState.update { state ->
+                    state.copy(
+                        isLoadingStations = false,
+                        stationLoadError = "No se pudo conectar al directorio de emisoras. Revisa tu conexión y pulsa Reintentar.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun onSearchQueryChanged(query: String) {
+        _uiState.update { it.copy(searchQuery = query) }
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            delay(380)
+            executeSearch(query, _uiState.value.selectedGenreTag)
+        }
+    }
+
+    fun onGenreTagSelected(tag: String) {
+        val next = if (_uiState.value.selectedGenreTag == tag) "" else tag
+        _uiState.update { it.copy(selectedGenreTag = next) }
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            executeSearch(_uiState.value.searchQuery, next)
+        }
+    }
+
+    private suspend fun executeSearch(query: String, tag: String) {
+        if (query.isBlank() && tag.isBlank()) {
+            _uiState.update { it.copy(searchResults = emptyList(), isSearching = false) }
+            return
+        }
+        _uiState.update { it.copy(isSearching = true) }
+        val countryFilter = _uiState.value.settings.countryCodeFilter.takeIf { it.isNotBlank() && it != "ALL" }
+        runCatching {
+            val favMap = _uiState.value.favorites.associate { it.uuid to it.presetSlot }
+            val results = repository.searchStations(
+                query = query.trim(),
+                countryCode = countryFilter,
+                tag = tag,
+                zone = _uiState.value.activeZone,
+                limit = 60,
+            ).map { station ->
+                station.copy(
+                    isFavorite = station.uuid in favMap,
+                    presetSlot = favMap[station.uuid],
+                )
+            }
+            _uiState.update { it.copy(searchResults = results, isSearching = false) }
+        }.onFailure {
+            _uiState.update { it.copy(isSearching = false) }
+            _messages.tryEmit("Error al buscar emisoras. Inténtalo de nuevo.")
+        }
+    }
+
+    fun playStation(station: RadioStation) {
+        val enriched = FmRegionalDirectory.enrichForZone(station, _uiState.value.activeZone)
+        val favSlot = _uiState.value.favorites.firstOrNull { it.uuid == enriched.uuid }?.presetSlot
+        val finalStation = enriched.copy(isFavorite = favSlot != null, presetSlot = favSlot)
+        _uiState.update {
+            it.copy(
+                currentStation = finalStation,
+                dialFrequencyMhz = finalStation.fmFrequencyMhz ?: it.dialFrequencyMhz,
+            )
+        }
+        playerController.playStation(finalStation)
+        viewModelScope.launch {
+            preferences.saveLastStation(
+                uuid = finalStation.uuid,
+                name = finalStation.name,
+                streamUrl = finalStation.streamUrl,
+                freqMhz = finalStation.fmFrequencyMhz,
+            )
+        }
+    }
+
+    fun togglePlayPause() {
+        playerController.togglePlayPause(_uiState.value.currentStation)
+    }
+
+    fun stopPlayback() {
+        playerController.stop()
+    }
+
+    fun playNextStation() {
+        val pool = getTuningPool()
+        if (pool.isEmpty()) return
+        val currentIdx = pool.indexOfFirst { it.uuid == _uiState.value.currentStation?.uuid }
+        val nextIdx = if (currentIdx < 0) 0 else (currentIdx + 1) % pool.size
+        playStation(pool[nextIdx])
+    }
+
+    fun playPreviousStation() {
+        val pool = getTuningPool()
+        if (pool.isEmpty()) return
+        val currentIdx = pool.indexOfFirst { it.uuid == _uiState.value.currentStation?.uuid }
+        val prevIdx = if (currentIdx <= 0) pool.lastIndex else currentIdx - 1
+        playStation(pool[prevIdx])
+    }
+
+    fun onDialFrequencyChanged(freqMhz: Float, autoTune: Boolean) {
+        val clamped = freqMhz.coerceIn(87.5f, 108.0f)
+        val snapped = kotlin.math.round(clamped * 10f) / 10f
+        _uiState.update { it.copy(dialFrequencyMhz = snapped) }
+        if (autoTune) {
+            val candidates = (getTuningPool() + _uiState.value.topStations)
+                .filter { it.fmFrequencyMhz != null }
+                .distinctBy { it.uuid }
+            val nearest = candidates.minByOrNull {
+                kotlin.math.abs((it.fmFrequencyMhz ?: 0f) - snapped)
+            }
+            if (nearest != null && kotlin.math.abs((nearest.fmFrequencyMhz ?: 0f) - snapped) <= 0.6f) {
+                if (nearest.uuid != _uiState.value.currentStation?.uuid) {
+                    playStation(nearest)
+                }
+            }
+        }
+    }
+
+    fun toggleFavorite(station: RadioStation) {
+        viewModelScope.launch {
+            when (val result = repository.toggleFavorite(station)) {
+                is FavoriteResult.Added -> _messages.tryEmit(
+                    "Guardada en Memoria #${result.slot.toString().padStart(2, '0')} (${station.name})"
+                )
+                FavoriteResult.Removed -> _messages.tryEmit("Eliminada de favoritas")
+                FavoriteResult.LimitReached -> _messages.tryEmit(
+                    "Límite de 40 favoritas alcanzado. Elimina una para guardar otra."
+                )
+            }
+        }
+    }
+
+    fun saveCurrentToSlot(slot: Int) {
+        val current = _uiState.value.currentStation ?: return
+        viewModelScope.launch {
+            when (repository.saveToSpecificSlot(current, slot)) {
+                is FavoriteResult.Added -> _messages.tryEmit(
+                    "${current.name} asignada a Memoria #${slot.toString().padStart(2, '0')}"
+                )
+                else -> _messages.tryEmit("No se pudo guardar en ese espacio.")
+            }
+        }
+    }
+
+    fun removeFavorite(uuid: String) {
+        viewModelScope.launch {
+            repository.removeFavorite(uuid)
+            _messages.tryEmit("Emisora eliminada de favoritas")
+        }
+    }
+
+    fun moveFavoriteSlot(uuid: String, targetSlot: Int) {
+        viewModelScope.launch {
+            repository.moveFavoriteToSlot(uuid, targetSlot)
+        }
+    }
+
+    fun setAutoAfFollow(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setAutoAfFollow(enabled)
+            if (enabled) startLocationTrackingIfPermitted()
+            else zoneTracker.stopTracking()
+        }
+    }
+
+    fun setCarModeLargeUi(enabled: Boolean) {
+        viewModelScope.launch { preferences.setCarModeLargeUi(enabled) }
+    }
+
+    fun setDarkTheme(enabled: Boolean) {
+        viewModelScope.launch { preferences.setDarkTheme(enabled) }
+    }
+
+    fun setSourceMode(mode: PlaybackSourceMode) {
+        viewModelScope.launch {
+            preferences.setSourceMode(mode)
+            refreshHardwareReport()
+        }
+    }
+
+    fun setCountryFilter(countryCode: String) {
+        viewModelScope.launch {
+            preferences.setCountryCode(countryCode)
+            loadTopStations(countryCode)
+        }
+    }
+
+    fun dismissHandoverBanner() {
+        _uiState.update { it.copy(lastHandoverEvent = null) }
+    }
+
+    fun clearPlaybackError() {
+        playerController.clearError()
+    }
+
+    private fun getTuningPool(): List<RadioStation> {
+        val favs = _uiState.value.favorites
+        return if (favs.size >= 2) favs else _uiState.value.topStations
+    }
+
+    override fun onCleared() {
+        zoneTracker.stopTracking()
+        playerController.release()
+        super.onCleared()
+    }
+}
