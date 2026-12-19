@@ -3,6 +3,8 @@ package com.example.audio
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -21,6 +23,9 @@ import kotlinx.coroutines.flow.update
 data class PlaybackUiState(
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
+    val isReconnecting: Boolean = false,
+    val reconnectAttempt: Int = 0,
+    val maxReconnectAttempts: Int = 4,
     val liveIcyTitle: String? = null,
     val errorMessage: String? = null,
     val activeStreamUrl: String? = null,
@@ -33,20 +38,41 @@ class RadioPlayerController(context: Context) {
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var pendingStation: RadioStation? = null
+    private var activeStation: RadioStation? = null
+    private var userStopped: Boolean = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var reconnectRunnable: Runnable? = null
+    private val retryDelaysMs = longArrayOf(2_000L, 4_000L, 7_000L, 12_000L)
 
     private val _state = MutableStateFlow(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            _state.update { it.copy(isPlaying = isPlaying) }
+            if (isPlaying) {
+                cancelReconnect()
+            } else {
+                AudioEngineBridge.resetMeters()
+            }
+            _state.update {
+                it.copy(
+                    isPlaying = isPlaying,
+                    isReconnecting = if (isPlaying) false else it.isReconnecting,
+                    reconnectAttempt = if (isPlaying) 0 else it.reconnectAttempt,
+                )
+            }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             val buffering = playbackState == Player.STATE_BUFFERING
+            if (playbackState == Player.STATE_READY) {
+                cancelReconnect()
+            }
             _state.update {
                 it.copy(
                     isBuffering = buffering,
+                    isReconnecting = if (playbackState == Player.STATE_READY) false else it.isReconnecting,
+                    reconnectAttempt = if (playbackState == Player.STATE_READY) 0 else it.reconnectAttempt,
                     errorMessage = if (playbackState == Player.STATE_READY) null else it.errorMessage,
                 )
             }
@@ -55,12 +81,35 @@ class RadioPlayerController(context: Context) {
         override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
             val icyTitle = mediaMetadata.title?.toString()?.trim()?.takeIf { it.isNotBlank() }
                 ?: mediaMetadata.displayTitle?.toString()?.trim()?.takeIf { it.isNotBlank() }
-            if (icyTitle != null && icyTitle != _state.value.activeStationName) {
+            if (icyTitle != null && icyTitle != activeStation?.name) {
                 _state.update { it.copy(liveIcyTitle = icyTitle) }
             }
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            AudioEngineBridge.resetMeters()
+            val canRetry = !userStopped && activeStation != null &&
+                error.errorCode != PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED &&
+                error.errorCode != PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+
+            val currentAttempt = _state.value.reconnectAttempt
+            if (canRetry && currentAttempt < retryDelaysMs.size) {
+                val nextAttempt = currentAttempt + 1
+                val delayMs = retryDelaysMs[currentAttempt]
+                _state.update {
+                    it.copy(
+                        isPlaying = false,
+                        isBuffering = true,
+                        isReconnecting = true,
+                        reconnectAttempt = nextAttempt,
+                        errorMessage = null,
+                    )
+                }
+                scheduleReconnect(delayMs)
+                return
+            }
+
+            cancelReconnect()
             val message = when (error.errorCode) {
                 PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
                 PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
@@ -77,16 +126,33 @@ class RadioPlayerController(context: Context) {
                 it.copy(
                     isPlaying = false,
                     isBuffering = false,
+                    isReconnecting = false,
+                    reconnectAttempt = 0,
                     errorMessage = message,
                 )
             }
         }
     }
 
-    private var activeStationName: String? = null
+    private fun scheduleReconnect(delayMs: Long) {
+        reconnectRunnable?.let { mainHandler.removeCallbacks(it) }
+        val runnable = Runnable {
+            val station = activeStation
+            if (!userStopped && station != null) {
+                controller?.let { mc ->
+                    mc.prepare()
+                    mc.play()
+                }
+            }
+        }
+        reconnectRunnable = runnable
+        mainHandler.postDelayed(runnable, delayMs)
+    }
 
-    private val PlaybackUiState.activeStationName: String?
-        get() = this@RadioPlayerController.activeStationName
+    private fun cancelReconnect() {
+        reconnectRunnable?.let { mainHandler.removeCallbacks(it) }
+        reconnectRunnable = null
+    }
 
     fun connect() {
         if (controllerFuture != null) return
@@ -120,10 +186,14 @@ class RadioPlayerController(context: Context) {
     }
 
     fun playStation(station: RadioStation) {
-        activeStationName = station.name
+        cancelReconnect()
+        userStopped = false
+        activeStation = station
         _state.update {
             it.copy(
                 isBuffering = true,
+                isReconnecting = false,
+                reconnectAttempt = 0,
                 errorMessage = null,
                 liveIcyTitle = null,
                 activeStreamUrl = station.streamUrl,
@@ -173,10 +243,14 @@ class RadioPlayerController(context: Context) {
             if (fallbackStation != null) playStation(fallbackStation)
             return
         }
-        if (mediaController.isPlaying) {
+        if (mediaController.isPlaying || _state.value.isReconnecting) {
+            userStopped = true
+            cancelReconnect()
             mediaController.pause()
+            _state.update { it.copy(isReconnecting = false, reconnectAttempt = 0, isBuffering = false) }
         } else if (mediaController.currentMediaItem != null) {
-            _state.update { it.copy(errorMessage = null) }
+            userStopped = false
+            _state.update { it.copy(errorMessage = null, isReconnecting = false, reconnectAttempt = 0) }
             mediaController.prepare()
             mediaController.play()
         } else if (fallbackStation != null) {
@@ -185,14 +259,23 @@ class RadioPlayerController(context: Context) {
     }
 
     fun stop() {
+        userStopped = true
+        cancelReconnect()
+        AudioEngineBridge.resetMeters()
         controller?.stop()
         _state.update {
-            it.copy(isPlaying = false, isBuffering = false, liveIcyTitle = null)
+            it.copy(
+                isPlaying = false,
+                isBuffering = false,
+                isReconnecting = false,
+                reconnectAttempt = 0,
+                liveIcyTitle = null,
+            )
         }
     }
 
     fun updateStationMetadata(station: RadioStation) {
-        activeStationName = station.name
+        activeStation = station
     }
 
     fun clearError() {
@@ -200,6 +283,8 @@ class RadioPlayerController(context: Context) {
     }
 
     fun release() {
+        cancelReconnect()
+        AudioEngineBridge.resetMeters()
         controller?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null

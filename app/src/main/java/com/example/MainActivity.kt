@@ -55,9 +55,13 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
 import com.example.localization.LocalAppStrings
+import com.example.localization.LocalExtraStrings
 import com.example.localization.resolveAppStrings
+import com.example.localization.resolveExtraStrings
 import com.example.ui.components.HardwareFmInfoSheet
+import com.example.ui.components.ListeningHistorySheet
 import com.example.ui.components.MiniPlayerBar
+import com.example.ui.components.SleepTimerSheet
 import com.example.ui.navigation.AppDestination
 import com.example.ui.screens.CarAndFmScreen
 import com.example.ui.screens.EqualizerScreen
@@ -94,11 +98,16 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
     val appStrings = remember(state.settings.appLanguage) {
         resolveAppStrings(state.settings.appLanguage)
     }
+    val extraStrings = remember(state.settings.appLanguage) {
+        resolveExtraStrings(state.settings.appLanguage)
+    }
 
     var currentDestination by rememberSaveable { mutableStateOf(AppDestination.TUNER) }
     var showAntennaSheet by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showEqualizer by rememberSaveable { mutableStateOf(false) }
+    var showSleepTimer by rememberSaveable { mutableStateOf(false) }
+    var showHistory by rememberSaveable { mutableStateOf(false) }
 
     // Notification permission launcher on Android 13+ for rich background media controls
     val notificationLauncher = rememberLauncherForActivityResult(
@@ -129,7 +138,10 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
         currentDestination = AppDestination.TUNER
     }
 
-    CompositionLocalProvider(LocalAppStrings provides appStrings) {
+    CompositionLocalProvider(
+        LocalAppStrings provides appStrings,
+        LocalExtraStrings provides extraStrings,
+    ) {
     // Responsive check via BoxWithConstraints (no hardcoded Configuration width/height)
     androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
@@ -160,6 +172,9 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
                                     isPlaying = state.playback.isPlaying,
                                     isBuffering = state.playback.isBuffering,
                                     liveIcyTitle = state.playback.liveIcyTitle,
+                                    isReconnecting = state.playback.isReconnecting,
+                                    reconnectAttempt = state.playback.reconnectAttempt,
+                                    maxReconnectAttempts = state.playback.maxReconnectAttempts,
                                     onOpenTuner = { currentDestination = AppDestination.TUNER },
                                     onTogglePlayPause = { viewModel.togglePlayPause() },
                                 )
@@ -282,6 +297,9 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
                                     currentDestination = AppDestination.EXPLORE
                                 },
                                 onOpenSettings = { showSettings = true },
+                                onOpenEqualizer = { showEqualizer = true },
+                                onOpenSleepTimer = { showSleepTimer = true },
+                                onOpenHistory = { showHistory = true },
                                 onDismissHandover = { viewModel.dismissHandoverBanner() },
                                 onClearError = { viewModel.clearPlaybackError() },
                             )
@@ -292,6 +310,9 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
                                 onRemoveFavorite = { viewModel.removeFavorite(it) },
                                 onMoveSlot = { uuid, slot -> viewModel.moveFavoriteSlot(uuid, slot) },
                                 onOpenExplore = { currentDestination = AppDestination.EXPLORE },
+                                onExportFavoritesJson = { viewModel.exportFavoritesJson() },
+                                onImportFavoritesJson = { json, cb -> viewModel.importFavoritesJson(json, cb) },
+                                onShowMessage = { viewModel.emitMessage(it) },
                             )
 
                             AppDestination.EXPLORE -> ExploreScreen(
@@ -348,6 +369,7 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
                             onOpenEqualizer = { showEqualizer = true },
                             onSetCarMode = { viewModel.setCarModeLargeUi(it) },
                             onSetDarkTheme = { viewModel.setDarkTheme(it) },
+                            onSetAutoResume = { viewModel.setAutoResumeEnabled(it) },
                         )
                     }
 
@@ -358,14 +380,22 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
                         exit = fadeOut() + slideOutVertically { it / 8 },
                     ) {
                         EqualizerScreen(
-                            config = state.settings.audioFx,
+                            config = state.activeAudioFx,
                             savedProfiles = state.settings.savedEqProfiles,
                             capabilities = state.audioCapabilities,
+                            currentStation = state.currentStation,
+                            stationHasOverride = state.activeStationHasOverride,
                             onBack = { showEqualizer = false },
                             onUpdateConfig = { viewModel.updateAudioFx(it) },
                             onSaveProfile = { viewModel.saveCustomEqProfile(it) },
                             onApplyProfile = { viewModel.applyCustomEqProfile(it) },
                             onDeleteProfile = { viewModel.deleteCustomEqProfile(it) },
+                            onSaveStationOverride = {
+                                viewModel.saveOverrideForCurrentStation(extraStrings.stationMemorySavedMsg)
+                            },
+                            onClearStationOverride = {
+                                viewModel.clearOverrideForCurrentStation(extraStrings.stationMemoryClearedMsg)
+                            },
                             onShowMessage = { viewModel.emitMessage(it) },
                         )
                     }
@@ -378,6 +408,27 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
         HardwareFmInfoSheet(
             report = state.hardwareReport,
             onDismiss = { showAntennaSheet = false },
+        )
+    }
+
+    if (showSleepTimer) {
+        SleepTimerSheet(
+            remainingSeconds = state.sleepTimerRemainingSec,
+            onSelectMinutes = { mins ->
+                viewModel.setSleepTimer(mins, extraStrings.sleepTimerExpiredMessage)
+            },
+            onDismiss = { showSleepTimer = false },
+        )
+    }
+
+    if (showHistory) {
+        ListeningHistorySheet(
+            recentStations = state.settings.recentStations,
+            recentSongs = state.settings.recentSongs,
+            activeZone = state.activeZone,
+            onPlayStation = playStationWithNotifCheck,
+            onClearHistory = { viewModel.clearHistory() },
+            onDismiss = { showHistory = false },
         )
     }
     }

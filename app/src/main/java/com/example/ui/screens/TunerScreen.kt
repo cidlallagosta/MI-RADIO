@@ -30,11 +30,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GpsFixed
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HeadsetOff
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -69,11 +72,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.model.AudioChannelMode
 import com.example.data.model.RadioStation
 import com.example.localization.LocalAppStrings
+import com.example.localization.LocalExtraStrings
 import com.example.ui.components.EqualizerBars
 import com.example.ui.components.FmFrequencyDial
 import com.example.ui.components.StationArtwork
+import com.example.ui.components.VolumeMuteBar
+import com.example.ui.components.formatCountdownMmSs
 import com.example.viewmodel.RadioUiState
 import java.util.Locale
 
@@ -93,11 +100,15 @@ fun TunerScreen(
     onOpenExplore: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenEqualizer: () -> Unit,
+    onOpenSleepTimer: () -> Unit,
+    onOpenHistory: () -> Unit,
     onDismissHandover: () -> Unit,
     onClearError: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
+    val extra = LocalExtraStrings.current
     val carMode = state.settings.carModeLargeUi
     val current = state.currentStation
     val dialMarkers = (state.favorites + state.topStations)
@@ -260,9 +271,122 @@ fun TunerScreen(
                                 modifier = Modifier.size(15.dp),
                             )
                             Text(
-                                text = state.activeZone.displayName,
+                                text = state.zoneTracking.detectedProvince?.name ?: state.activeZone.displayName,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    // Quick EQ pill
+                    val eqLabel = buildString {
+                        append("EQ • ")
+                        append(strings.presetNames[state.activeAudioFx.resolvedPreset] ?: "Flat")
+                        if (state.activeAudioFx.resolvedChannelMode == AudioChannelMode.MONO) {
+                            append(" • Mono")
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (state.activeAudioFx.eqEnabled) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        modifier = Modifier
+                            .testTag("tuner_quick_eq_pill")
+                            .clickable(onClick = onOpenEqualizer),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.GraphicEq,
+                                contentDescription = extra.quickEqDesc,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = eqLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+
+                // Utility row: Sleep Timer countdown pill + History button
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val remaining = state.sleepTimerRemainingSec
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (remaining != null) {
+                            MaterialTheme.colorScheme.tertiaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        modifier = Modifier
+                            .testTag("tuner_sleep_timer_pill")
+                            .clickable(onClick = onOpenSleepTimer),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bedtime,
+                                contentDescription = extra.sleepTimerDesc,
+                                tint = if (remaining != null) {
+                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = if (remaining != null) formatCountdownMmSs(remaining) else extra.sleepTimerOff,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (remaining != null) {
+                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .testTag("tuner_history_pill")
+                            .clickable(onClick = onOpenHistory),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.History,
+                                contentDescription = extra.historyDesc,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = extra.historyTitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -371,21 +495,28 @@ fun TunerScreen(
                                 ) {
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
-                                        color = if (state.playback.isPlaying) {
-                                            MaterialTheme.colorScheme.primaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                        color = when {
+                                            state.playback.isReconnecting -> MaterialTheme.colorScheme.errorContainer
+                                            state.playback.isPlaying -> MaterialTheme.colorScheme.primaryContainer
+                                            else -> MaterialTheme.colorScheme.surfaceContainerHigh
                                         },
                                     ) {
                                         Text(
-                                            text = if (state.playback.isBuffering) "SINTONIZANDO…"
-                                            else if (state.playback.isPlaying) "EN DIRECTO"
-                                            else "LISTA",
+                                            text = when {
+                                                state.playback.isReconnecting -> String.format(
+                                                    extra.reconnectingFormat,
+                                                    state.playback.reconnectAttempt,
+                                                    state.playback.maxReconnectAttempts,
+                                                )
+                                                state.playback.isBuffering -> extra.bufferingLabel
+                                                state.playback.isPlaying -> extra.liveSignalLabel.uppercase()
+                                                else -> extra.pausedLabel.uppercase()
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = if (state.playback.isPlaying) {
-                                                MaterialTheme.colorScheme.onPrimaryContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = when {
+                                                state.playback.isReconnecting -> MaterialTheme.colorScheme.onErrorContainer
+                                                state.playback.isPlaying -> MaterialTheme.colorScheme.onPrimaryContainer
+                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
                                             },
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                         )
@@ -678,11 +809,14 @@ fun TunerScreen(
                 ) {
                     Icon(
                         imageVector = if (state.isCurrentFavorite) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
-                        contentDescription = if (state.isCurrentFavorite) "Quitar favorita" else "Añadir favorita",
+                        contentDescription = if (state.isCurrentFavorite) extra.favoriteRemoveDesc else extra.favoriteAddDesc,
                         modifier = Modifier.size(24.dp),
                     )
                 }
             }
+
+            // Quick Volume & Mute bar (real AudioManager STREAM_MUSIC)
+            VolumeMuteBar()
 
             // Quick Preset Buttons Strip (like a car head-unit memory row)
             if (quickPicks.isNotEmpty()) {

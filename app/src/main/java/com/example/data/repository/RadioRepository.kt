@@ -8,10 +8,40 @@ import com.example.data.model.RadioStation
 import com.example.data.model.SpanishProvince
 import com.example.data.model.SpanishProvincesDirectory
 import com.example.data.remote.RadioBrowserClient
+import com.squareup.moshi.JsonClass
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+
+@JsonClass(generateAdapter = true)
+data class FavoriteBackupItem(
+    val uuid: String,
+    val presetSlot: Int,
+    val name: String,
+    val streamUrl: String,
+    val faviconUrl: String = "",
+    val country: String = "",
+    val countryCode: String = "ES",
+    val state: String = "",
+    val tags: String = "",
+    val codec: String = "",
+    val bitrate: Int = 0,
+    val votes: Int = 0,
+    val homepage: String = "",
+    val fmFrequencyMhz: Float? = null,
+    val chainId: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class FavoritesBackupPayload(
+    val version: Int = 1,
+    val app: String = "RADIO LIBRE",
+    val exportedAtMs: Long = System.currentTimeMillis(),
+    val favorites: List<FavoriteBackupItem> = emptyList(),
+)
 
 sealed class FavoriteResult {
     data class Added(val slot: Int) : FavoriteResult()
@@ -32,6 +62,13 @@ class RadioRepository(
     companion object {
         const val MAX_FAVORITES = 40
     }
+
+    private val backupMoshi: Moshi by lazy {
+        Moshi.Builder()
+            .addLast(KotlinJsonAdapterFactory())
+            .build()
+    }
+    private val backupAdapter by lazy { backupMoshi.adapter(FavoritesBackupPayload::class.java) }
 
     fun observeFavorites(activeZone: FmZone): Flow<List<RadioStation>> {
         return favoriteDao.observeAll().map { entities ->
@@ -86,6 +123,85 @@ class RadioRepository(
             favoriteDao.updateSlot(occupant.uuid, moving.presetSlot)
         }
         favoriteDao.updateSlot(uuid, targetSlot)
+    }
+
+    fun exportFavoritesToJson(favorites: List<RadioStation>): String {
+        val items = favorites
+            .sortedBy { it.presetSlot ?: Int.MAX_VALUE }
+            .take(MAX_FAVORITES)
+            .mapIndexed { idx, station ->
+                FavoriteBackupItem(
+                    uuid = station.uuid,
+                    presetSlot = station.presetSlot?.takeIf { it in 1..MAX_FAVORITES } ?: (idx + 1),
+                    name = station.name,
+                    streamUrl = station.streamUrl,
+                    faviconUrl = station.faviconUrl,
+                    country = station.country,
+                    countryCode = station.countryCode,
+                    state = station.state,
+                    tags = station.tags,
+                    codec = station.codec,
+                    bitrate = station.bitrate,
+                    votes = station.votes,
+                    homepage = station.homepage,
+                    fmFrequencyMhz = station.fmFrequencyMhz,
+                    chainId = station.chainId,
+                )
+            }
+        val payload = FavoritesBackupPayload(favorites = items)
+        return backupAdapter.indent("  ").toJson(payload)
+    }
+
+    suspend fun importFavoritesFromJson(json: String): Int {
+        val payload = runCatching { backupAdapter.fromJson(json) }.getOrNull() ?: return -1
+        if (payload.favorites.isEmpty()) return 0
+
+        val usedSlots = favoriteDao.getUsedSlots().toMutableSet()
+        var importedCount = 0
+        for (item in payload.favorites.sortedBy { it.presetSlot }) {
+            val cleanUrl = item.streamUrl.trim()
+            val cleanName = item.name.trim()
+            val cleanUuid = item.uuid.trim()
+            if (cleanUuid.isBlank() || cleanName.isBlank()) continue
+            if (!cleanUrl.startsWith("https://", ignoreCase = true) &&
+                !cleanUrl.startsWith("http://", ignoreCase = true)
+            ) {
+                continue
+            }
+
+            val existing = favoriteDao.getByUuid(cleanUuid)
+            if (existing != null) continue
+
+            if (usedSlots.size >= MAX_FAVORITES) break
+
+            val targetSlot = if (item.presetSlot in 1..MAX_FAVORITES && item.presetSlot !in usedSlots) {
+                item.presetSlot
+            } else {
+                (1..MAX_FAVORITES).firstOrNull { it !in usedSlots } ?: break
+            }
+
+            val entity = FavoriteStationEntity(
+                uuid = cleanUuid,
+                presetSlot = targetSlot,
+                name = cleanName.take(120),
+                streamUrl = cleanUrl,
+                faviconUrl = item.faviconUrl.take(500),
+                country = item.country.take(80),
+                countryCode = item.countryCode.take(8),
+                state = item.state.take(80),
+                tags = item.tags.take(200),
+                codec = item.codec.take(24),
+                bitrate = item.bitrate.coerceAtLeast(0),
+                votes = item.votes.coerceAtLeast(0),
+                homepage = item.homepage.take(500),
+                fmFrequencyMhz = item.fmFrequencyMhz?.takeIf { it in 76.0f..108.5f },
+                chainId = item.chainId?.take(40),
+            )
+            favoriteDao.insert(entity)
+            usedSlots.add(targetSlot)
+            importedCount++
+        }
+        return importedCount
     }
 
     suspend fun fetchTopStations(

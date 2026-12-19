@@ -51,6 +51,7 @@ import com.example.data.model.FmRegionalDirectory
 import com.example.data.model.RadioStation
 import com.example.data.model.SpanishProvince
 import com.example.data.model.SpanishProvincesDirectory
+import com.example.localization.LocalExtraStrings
 import com.example.viewmodel.RadioUiState
 
 @Composable
@@ -61,6 +62,7 @@ internal fun ProvinceDirectoryList(
     onSelectProvince: (SpanishProvince) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val extra = LocalExtraStrings.current
     val filteredProvinces = remember(state.provinceFilterQuery, state.selectedCommunity) {
         SpanishProvincesDirectory.filter(
             query = state.provinceFilterQuery,
@@ -74,7 +76,7 @@ internal fun ProvinceDirectoryList(
         OutlinedTextField(
             value = state.provinceFilterQuery,
             onValueChange = onProvinceFilterChange,
-            placeholder = { Text("Filtrar provincia (ej. Málaga, Asturias…)") },
+            placeholder = { Text(extra.provinceFilterHint) },
             leadingIcon = {
                 Icon(
                     imageVector = Icons.Rounded.LocationOn,
@@ -85,7 +87,7 @@ internal fun ProvinceDirectoryList(
             trailingIcon = {
                 if (state.provinceFilterQuery.isNotEmpty()) {
                     IconButton(onClick = { onProvinceFilterChange("") }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Limpiar filtro")
+                        Icon(Icons.Rounded.Close, contentDescription = extra.searchClearDesc)
                     }
                 }
             },
@@ -113,7 +115,7 @@ internal fun ProvinceDirectoryList(
                 FilterChip(
                     selected = state.selectedCommunity.isBlank(),
                     onClick = { onCommunitySelect("") },
-                    label = { Text("Todas (${SpanishProvincesDirectory.allProvinces.size})") },
+                    label = { Text("${extra.provinceAllCommunities} (${SpanishProvincesDirectory.allProvinces.size})") },
                 )
             }
             items(communities) { community ->
@@ -314,6 +316,7 @@ internal fun ProvinceStationsContent(
     onToggleFavorite: (RadioStation) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val extra = LocalExtraStrings.current
     Column(modifier = modifier.fillMaxSize()) {
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainer,
@@ -384,7 +387,7 @@ internal fun ProvinceStationsContent(
                     ) {
                         CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                         Text(
-                            text = "Buscando emisoras en ${province.name}…",
+                            text = extra.provinceLoading,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -404,14 +407,14 @@ internal fun ProvinceStationsContent(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text(
-                            text = state.provinceLoadError ?: "No hay emisoras disponibles para ${province.name}.",
+                            text = state.provinceLoadError ?: extra.provinceEmptyStations,
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Button(onClick = onRetry) {
                             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Reintentar")
+                            Text(extra.provinceRetryButton)
                         }
                     }
                 }

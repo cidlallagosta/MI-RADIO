@@ -10,7 +10,10 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AppLanguage
 import com.example.data.model.AudioFxConfig
 import com.example.data.model.PlaybackSourceMode
+import com.example.data.model.RecentSongEntry
+import com.example.data.model.RecentStationEntry
 import com.example.data.model.SavedEqProfile
+import com.example.data.model.StationAudioOverride
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
@@ -21,6 +24,7 @@ private val Context.radioDataStore: DataStore<Preferences> by preferencesDataSto
 
 data class RadioUserSettings(
     val autoAfFollowEnabled: Boolean = true,
+    val autoResumeEnabled: Boolean = false,
     val carModeLargeUi: Boolean = false,
     val darkThemeEnabled: Boolean = true,
     val sourceMode: PlaybackSourceMode = PlaybackSourceMode.AUTO_NO_HEADPHONES,
@@ -33,6 +37,9 @@ data class RadioUserSettings(
     val appLanguage: AppLanguage = AppLanguage.SPANISH,
     val audioFx: AudioFxConfig = AudioFxConfig(),
     val savedEqProfiles: List<SavedEqProfile> = emptyList(),
+    val stationAudioOverrides: Map<String, StationAudioOverride> = emptyMap(),
+    val recentSongs: List<RecentSongEntry> = emptyList(),
+    val recentStations: List<RecentStationEntry> = emptyList(),
 )
 
 class RadioPreferences(private val context: Context) {
@@ -48,9 +55,26 @@ class RadioPreferences(private val context: Context) {
         val listType = Types.newParameterizedType(List::class.java, SavedEqProfile::class.java)
         moshi.adapter<List<SavedEqProfile>>(listType)
     }
+    private val overridesAdapter by lazy {
+        val mapType = Types.newParameterizedType(
+            Map::class.java,
+            String::class.java,
+            StationAudioOverride::class.java,
+        )
+        moshi.adapter<Map<String, StationAudioOverride>>(mapType)
+    }
+    private val recentSongsAdapter by lazy {
+        val listType = Types.newParameterizedType(List::class.java, RecentSongEntry::class.java)
+        moshi.adapter<List<RecentSongEntry>>(listType)
+    }
+    private val recentStationsAdapter by lazy {
+        val listType = Types.newParameterizedType(List::class.java, RecentStationEntry::class.java)
+        moshi.adapter<List<RecentStationEntry>>(listType)
+    }
 
     private object Keys {
         val AUTO_AF_FOLLOW = booleanPreferencesKey("auto_af_follow")
+        val AUTO_RESUME = booleanPreferencesKey("auto_resume_last_station")
         val CAR_MODE_LARGE = booleanPreferencesKey("car_mode_large")
         val DARK_THEME = booleanPreferencesKey("dark_theme")
         val SOURCE_MODE = stringPreferencesKey("source_mode")
@@ -63,6 +87,9 @@ class RadioPreferences(private val context: Context) {
         val APP_LANGUAGE = stringPreferencesKey("app_language")
         val AUDIO_FX_JSON = stringPreferencesKey("audio_fx_json")
         val SAVED_EQ_PROFILES_JSON = stringPreferencesKey("saved_eq_profiles_json")
+        val STATION_AUDIO_OVERRIDES_JSON = stringPreferencesKey("station_audio_overrides_json")
+        val RECENT_SONGS_JSON = stringPreferencesKey("recent_songs_json")
+        val RECENT_STATIONS_JSON = stringPreferencesKey("recent_stations_json")
     }
 
     val settingsFlow: Flow<RadioUserSettings> = context.radioDataStore.data.map { prefs ->
@@ -81,8 +108,21 @@ class RadioPreferences(private val context: Context) {
             runCatching { savedProfilesAdapter.fromJson(json) }.getOrNull()
         } ?: emptyList()
 
+        val overrides = prefs[Keys.STATION_AUDIO_OVERRIDES_JSON]?.let { json ->
+            runCatching { overridesAdapter.fromJson(json) }.getOrNull()
+        } ?: emptyMap()
+
+        val recentSongs = prefs[Keys.RECENT_SONGS_JSON]?.let { json ->
+            runCatching { recentSongsAdapter.fromJson(json) }.getOrNull()
+        } ?: emptyList()
+
+        val recentStations = prefs[Keys.RECENT_STATIONS_JSON]?.let { json ->
+            runCatching { recentStationsAdapter.fromJson(json) }.getOrNull()
+        } ?: emptyList()
+
         RadioUserSettings(
             autoAfFollowEnabled = prefs[Keys.AUTO_AF_FOLLOW] ?: true,
+            autoResumeEnabled = prefs[Keys.AUTO_RESUME] ?: false,
             carModeLargeUi = prefs[Keys.CAR_MODE_LARGE] ?: false,
             darkThemeEnabled = prefs[Keys.DARK_THEME] ?: true,
             sourceMode = mode,
@@ -95,11 +135,18 @@ class RadioPreferences(private val context: Context) {
             appLanguage = appLanguage,
             audioFx = audioFx,
             savedEqProfiles = savedProfiles,
+            stationAudioOverrides = overrides,
+            recentSongs = recentSongs,
+            recentStations = recentStations,
         )
     }
 
     suspend fun setAutoAfFollow(enabled: Boolean) {
         context.radioDataStore.edit { it[Keys.AUTO_AF_FOLLOW] = enabled }
+    }
+
+    suspend fun setAutoResumeEnabled(enabled: Boolean) {
+        context.radioDataStore.edit { it[Keys.AUTO_RESUME] = enabled }
     }
 
     suspend fun setCarModeLargeUi(enabled: Boolean) {
@@ -137,6 +184,21 @@ class RadioPreferences(private val context: Context) {
     suspend fun setSavedEqProfiles(profiles: List<SavedEqProfile>) {
         val json = runCatching { savedProfilesAdapter.toJson(profiles) }.getOrNull() ?: return
         context.radioDataStore.edit { it[Keys.SAVED_EQ_PROFILES_JSON] = json }
+    }
+
+    suspend fun setStationAudioOverrides(overrides: Map<String, StationAudioOverride>) {
+        val json = runCatching { overridesAdapter.toJson(overrides) }.getOrNull() ?: return
+        context.radioDataStore.edit { it[Keys.STATION_AUDIO_OVERRIDES_JSON] = json }
+    }
+
+    suspend fun setRecentSongs(songs: List<RecentSongEntry>) {
+        val json = runCatching { recentSongsAdapter.toJson(songs) }.getOrNull() ?: return
+        context.radioDataStore.edit { it[Keys.RECENT_SONGS_JSON] = json }
+    }
+
+    suspend fun setRecentStations(stations: List<RecentStationEntry>) {
+        val json = runCatching { recentStationsAdapter.toJson(stations) }.getOrNull() ?: return
+        context.radioDataStore.edit { it[Keys.RECENT_STATIONS_JSON] = json }
     }
 
     suspend fun saveLastStation(uuid: String, name: String, streamUrl: String, freqMhz: Float?) {

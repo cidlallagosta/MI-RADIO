@@ -24,10 +24,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.BookmarkRemove
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SpatialAudio
@@ -60,6 +62,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.audio.AudioEngineBridge
 import com.example.data.model.AudioFxConfig
 import com.example.data.model.AudioHardwareCapabilities
 import com.example.data.model.AutoEqParser
@@ -70,9 +74,12 @@ import com.example.data.model.EQ_LABELS_5
 import com.example.data.model.EqBandMode
 import com.example.data.model.EqPreset
 import com.example.data.model.ParametricBand
+import com.example.data.model.RadioStation
 import com.example.data.model.SavedEqProfile
 import com.example.localization.LocalAppStrings
+import com.example.localization.LocalExtraStrings
 import com.example.ui.components.EqFrequencyCurve
+import com.example.ui.components.VuMeterBar
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -82,16 +89,22 @@ fun EqualizerScreen(
     config: AudioFxConfig,
     savedProfiles: List<SavedEqProfile>,
     capabilities: AudioHardwareCapabilities,
+    currentStation: RadioStation?,
+    stationHasOverride: Boolean,
     onBack: () -> Unit,
     onUpdateConfig: (AudioFxConfig) -> Unit,
     onSaveProfile: (String) -> Unit,
     onApplyProfile: (SavedEqProfile) -> Unit,
     onDeleteProfile: (String) -> Unit,
+    onSaveStationOverride: () -> Unit,
+    onClearStationOverride: () -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
+    val extra = LocalExtraStrings.current
     val context = LocalContext.current
+    val meterLevels by AudioEngineBridge.meterLevels.collectAsStateWithLifecycle()
     var showSaveDialog by remember { mutableStateOf(false) }
     var newProfileName by remember { mutableStateOf("") }
 
@@ -199,6 +212,93 @@ fun EqualizerScreen(
             bassBoostPercent = config.bassBoostPercent,
             enabled = config.eqEnabled,
         )
+
+        // Real-time L/R Stereo VU Meter driven by PCM frames
+        VuMeterBar(
+            levels = meterLevels,
+            channelMode = config.resolvedChannelMode,
+        )
+
+        // Per-station Audio Memory Card
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = if (stationHasOverride) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainer
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Radio,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = extra.stationMemoryTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = when {
+                                currentStation == null -> extra.stationMemoryNoStation
+                                stationHasOverride -> String.format(extra.stationMemoryActiveFormat, currentStation.name)
+                                else -> extra.stationMemorySubtitle
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (currentStation != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = onSaveStationOverride,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("eq_save_station_override"),
+                        ) {
+                            Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = extra.stationMemorySaveButton,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (stationHasOverride) {
+                            TextButton(
+                                onClick = onClearStationOverride,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("eq_clear_station_override"),
+                            ) {
+                                Icon(Icons.Rounded.BookmarkRemove, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(extra.stationMemoryClearButton)
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         // Mode Switcher: 5 bandas | 10 bandas | Paramétrico
         Surface(

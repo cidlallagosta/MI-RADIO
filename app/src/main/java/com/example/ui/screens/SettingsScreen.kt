@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.SurroundSound
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
@@ -51,6 +52,7 @@ import com.example.data.model.AudioChannelMode
 import com.example.data.model.AutoEqProfile
 import com.example.data.model.EqBandMode
 import com.example.localization.LocalAppStrings
+import com.example.localization.LocalExtraStrings
 import com.example.viewmodel.RadioUiState
 import java.util.Locale
 
@@ -63,10 +65,12 @@ fun SettingsScreen(
     onOpenEqualizer: () -> Unit,
     onSetCarMode: (Boolean) -> Unit,
     onSetDarkTheme: (Boolean) -> Unit,
+    onSetAutoResume: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
-    val fx = state.settings.audioFx
+    val extra = LocalExtraStrings.current
+    val fx = state.activeAudioFx
     val channelMode = fx.resolvedChannelMode
     val deviceLocaleName = Locale.getDefault().displayLanguage.replaceFirstChar { it.uppercase() }
 
@@ -487,6 +491,43 @@ fun SettingsScreen(
                         checked = state.settings.darkThemeEnabled,
                         onCheckedChange = onSetDarkTheme,
                         modifier = Modifier.testTag("settings_switch_dark_theme"),
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayCircle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                        )
+                        Column {
+                            Text(
+                                text = extra.autoResumeTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = extra.autoResumeSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = state.settings.autoResumeEnabled,
+                        onCheckedChange = onSetAutoResume,
+                        modifier = Modifier.testTag("settings_switch_auto_resume"),
                     )
                 }
             }

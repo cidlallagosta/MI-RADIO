@@ -12,6 +12,8 @@ import android.os.Looper
 import androidx.core.content.ContextCompat
 import com.example.data.model.FmRegionalDirectory
 import com.example.data.model.FmZone
+import com.example.data.model.SpanishProvince
+import com.example.data.model.SpanishProvincesDirectory
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,6 +22,7 @@ data class ZoneTrackingState(
     val hasLocationPermission: Boolean = false,
     val isTrackingActive: Boolean = false,
     val detectedZone: FmZone? = null,
+    val detectedProvince: SpanishProvince? = null,
     val lastLatitude: Double? = null,
     val lastLongitude: Double? = null,
     val lastUpdateMs: Long = 0L,
@@ -138,15 +141,17 @@ class ZoneTracker(context: Context) {
     }
 
     private fun handleLocation(location: Location) {
-        val nearest = FmRegionalDirectory.findNearestZone(location.latitude, location.longitude)
+        val province = SpanishProvincesDirectory.findNearest(location.latitude, location.longitude)
+        val nearestZone = FmRegionalDirectory.findNearestZone(province.latitude, province.longitude)
         _state.value = ZoneTrackingState(
             hasLocationPermission = true,
             isTrackingActive = true,
-            detectedZone = nearest,
+            detectedZone = nearestZone,
+            detectedProvince = province,
             lastLatitude = location.latitude,
             lastLongitude = location.longitude,
             lastUpdateMs = System.currentTimeMillis(),
-            statusMessage = "Zona detectada: ${nearest.displayName} (${nearest.province})",
+            statusMessage = "Provincia detectada: ${province.name} (${province.community})",
         )
     }
 }

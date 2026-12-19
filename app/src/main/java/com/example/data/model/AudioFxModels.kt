@@ -95,6 +95,101 @@ data class SavedEqProfile(
 )
 
 @JsonClass(generateAdapter = true)
+data class StationAudioOverride(
+    val stationUuid: String,
+    val stationName: String,
+    val channelMode: String = AudioChannelMode.STEREO.name,
+    val eqEnabled: Boolean = true,
+    val bandMode: String = EqBandMode.BANDS_5.name,
+    val activePresetId: String = EqPreset.FLAT.id,
+    val gains10: List<Float> = List(10) { 0f },
+    val parametricBands: List<ParametricBand> = defaultParametricBands(),
+    val bassBoostPercent: Int = 0,
+    val virtualizerPercent: Int = 0,
+    val preampDb: Float = 0f,
+    val limiterEnabled: Boolean = true,
+    val autoEqProfileId: String = AutoEqProfile.NONE.id,
+    val importedAutoEqName: String? = null,
+    val importedAutoEqGains10: List<Float>? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class RecentSongEntry(
+    val title: String,
+    val stationName: String,
+    val stationUuid: String,
+    val timestampMs: Long = System.currentTimeMillis(),
+)
+
+@JsonClass(generateAdapter = true)
+data class RecentStationEntry(
+    val uuid: String,
+    val name: String,
+    val streamUrl: String,
+    val faviconUrl: String = "",
+    val country: String = "",
+    val countryCode: String = "ES",
+    val state: String = "",
+    val tags: String = "",
+    val codec: String = "",
+    val bitrate: Int = 0,
+    val votes: Int = 0,
+    val homepage: String = "",
+    val fmFrequencyMhz: Float? = null,
+    val chainId: String? = null,
+    val playedAtMs: Long = System.currentTimeMillis(),
+) {
+    fun toDomain(activeZone: FmZone): RadioStation {
+        val zoneFreq = FmRegionalDirectory.frequencyForChain(chainId, activeZone) ?: fmFrequencyMhz
+        return RadioStation(
+            uuid = uuid,
+            name = name,
+            streamUrl = streamUrl,
+            faviconUrl = faviconUrl,
+            country = country,
+            countryCode = countryCode,
+            state = state,
+            tags = tags,
+            codec = codec,
+            bitrate = bitrate,
+            votes = votes,
+            homepage = homepage,
+            fmFrequencyMhz = zoneFreq,
+            chainId = chainId,
+        )
+    }
+
+    companion object {
+        fun fromDomain(station: RadioStation, nowMs: Long = System.currentTimeMillis()): RecentStationEntry {
+            return RecentStationEntry(
+                uuid = station.uuid,
+                name = station.name,
+                streamUrl = station.streamUrl,
+                faviconUrl = station.faviconUrl,
+                country = station.country,
+                countryCode = station.countryCode,
+                state = station.state,
+                tags = station.tags,
+                codec = station.codec,
+                bitrate = station.bitrate,
+                votes = station.votes,
+                homepage = station.homepage,
+                fmFrequencyMhz = station.fmFrequencyMhz,
+                chainId = station.chainId,
+                playedAtMs = nowMs,
+            )
+        }
+    }
+}
+
+data class AudioMeterLevels(
+    val leftRms: Float = 0f,
+    val rightRms: Float = 0f,
+    val peakLeft: Float = 0f,
+    val peakRight: Float = 0f,
+)
+
+@JsonClass(generateAdapter = true)
 data class AudioFxConfig(
     val eqEnabled: Boolean = true,
     val channelMode: String = AudioChannelMode.STEREO.name,

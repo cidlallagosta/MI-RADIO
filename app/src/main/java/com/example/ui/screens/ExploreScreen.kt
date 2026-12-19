@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.RadioStation
 import com.example.data.model.SpanishProvince
 import com.example.localization.LocalAppStrings
+import com.example.localization.LocalExtraStrings
 import com.example.ui.components.EqualizerBars
 import com.example.ui.components.StationArtwork
 import com.example.viewmodel.ExploreMode
@@ -111,6 +112,7 @@ fun ExploreScreen(
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
+    val extra = LocalExtraStrings.current
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
 
@@ -211,7 +213,7 @@ fun ExploreScreen(
                 OutlinedTextField(
                     value = state.searchQuery,
                     onValueChange = onSearchQueryChange,
-                    placeholder = { Text("Escribe el nombre de la emisora…") },
+                    placeholder = { Text(extra.searchPlaceholder) },
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Rounded.Search,
@@ -226,7 +228,7 @@ fun ExploreScreen(
                                     onClick = { onSearchQueryChange("") },
                                     modifier = Modifier.testTag("clear_search_text_button"),
                                 ) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Borrar texto")
+                                    Icon(Icons.Rounded.Close, contentDescription = extra.searchClearDesc)
                                 }
                             } else {
                                 IconButton(
@@ -236,7 +238,7 @@ fun ExploreScreen(
                                     },
                                     modifier = Modifier.testTag("close_search_bar_button"),
                                 ) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Cerrar buscador")
+                                    Icon(Icons.Rounded.Close, contentDescription = extra.closeLabel)
                                 }
                             }
                         }
@@ -330,8 +332,8 @@ fun ExploreScreen(
                 StationResultsList(
                     stations = state.searchResults,
                     isLoading = state.isSearching,
-                    loadingText = "Buscando \"${state.searchQuery.trim()}\"…",
-                    emptyText = "No encontramos ninguna emisora llamada \"${state.searchQuery.trim()}\". Prueba con otra palabra o cambia el filtro de país.",
+                    loadingText = extra.exploreLoading,
+                    emptyText = extra.searchNoResults,
                     currentStationUuid = state.currentStation?.uuid,
                     isPlaybackPlaying = state.playback.isPlaying,
                     onRetry = onSubmitSearch,
@@ -339,7 +341,7 @@ fun ExploreScreen(
                     onToggleFavorite = onToggleFavorite,
                     extraAction = {
                         TextButton(onClick = onCloseSearch) {
-                            Text("Cerrar búsqueda")
+                            Text(extra.closeLabel)
                         }
                     },
                 )
@@ -371,8 +373,8 @@ fun ExploreScreen(
                 StationResultsList(
                     stations = state.topStations,
                     isLoading = state.isLoadingStations,
-                    loadingText = "Cargando emisoras en directo…",
-                    emptyText = state.stationLoadError ?: "No hay emisoras disponibles para este filtro.",
+                    loadingText = extra.exploreLoading,
+                    emptyText = state.stationLoadError ?: extra.searchNoResults,
                     currentStationUuid = state.currentStation?.uuid,
                     isPlaybackPlaying = state.playback.isPlaying,
                     onRetry = onRetryLoad,

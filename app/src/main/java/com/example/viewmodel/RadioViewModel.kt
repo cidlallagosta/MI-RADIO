@@ -21,8 +21,11 @@ import com.example.data.model.FmRegionalDirectory
 import com.example.data.model.FmZone
 import com.example.data.model.PlaybackSourceMode
 import com.example.data.model.RadioStation
+import com.example.data.model.RecentSongEntry
+import com.example.data.model.RecentStationEntry
 import com.example.data.model.SavedEqProfile
 import com.example.data.model.SpanishProvince
+import com.example.data.model.StationAudioOverride
 import com.example.data.repository.FavoriteResult
 import com.example.data.repository.RadioRepository
 import com.example.localization.applySystemAppLocale
@@ -72,6 +75,8 @@ data class RadioUiState(
     val isLoadingProvince: Boolean = false,
     val provinceLoadError: String? = null,
     val audioCapabilities: AudioHardwareCapabilities = AudioHardwareCapabilities(),
+    val activeAudioFx: AudioFxConfig = AudioFxConfig(),
+    val sleepTimerRemainingSec: Int? = null,
     val dialFrequencyMhz: Float = 93.9f,
     val lastHandoverEvent: AfHandoverEvent? = null,
 ) {
@@ -80,6 +85,8 @@ data class RadioUiState(
         get() = currentStation?.let { cur -> favorites.any { it.uuid == cur.uuid } } ?: false
     val currentFavoriteSlot: Int?
         get() = currentStation?.let { cur -> favorites.firstOrNull { it.uuid == cur.uuid }?.presetSlot }
+    val activeStationHasOverride: Boolean
+        get() = currentStation?.uuid?.let { it in settings.stationAudioOverrides } ?: false
 }
 
 @UnstableApi
@@ -99,7 +106,11 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
     private var searchJob: Job? = null
     private var provinceJob: Job? = null
+    private var sleepTimerJob: Job? = null
     private var lastAutoZoneId: String? = null
+    private var autoResumeAttempted: Boolean = false
+    private var settingsLoadedOnce: Boolean = false
+    private var lastRecordedIcyTitle: String? = null
 
     init {
         playerController.connect()
@@ -130,12 +141,20 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                     ?: FmRegionalDirectory.defaultZone
 
                 val prevCountry = _uiState.value.settings.countryCodeFilter
-                AudioEngineBridge.updateConfig(settings.audioFx)
+                val currentStation = _uiState.value.currentStation
+                val effectiveFx = resolveEffectiveAudioFx(currentStation?.uuid, settings)
+                AudioEngineBridge.updateConfig(effectiveFx)
                 _uiState.update { state ->
                     state.copy(
                         settings = settings,
                         activeZone = newActiveZone,
+                        activeAudioFx = effectiveFx,
                     )
+                }
+
+                if (!settingsLoadedOnce) {
+                    settingsLoadedOnce = true
+                    tryAutoResume(settings)
                 }
 
                 if (settings.autoAfFollowEnabled && _uiState.value.zoneTracking.hasLocationPermission) {
@@ -214,6 +233,25 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             playerController.state.collect { playback ->
                 _uiState.update { it.copy(playback = playback) }
+                val rawTitle = playback.liveIcyTitle?.trim().orEmpty()
+                val station = _uiState.value.currentStation
+                if (rawTitle.length >= 3 && station != null && rawTitle != lastRecordedIcyTitle) {
+                    lastRecordedIcyTitle = rawTitle
+                    val existing = _uiState.value.settings.recentSongs
+                    if (existing.firstOrNull()?.title != rawTitle ||
+                        existing.firstOrNull()?.stationUuid != station.uuid
+                    ) {
+                        val updated = (listOf(
+                            RecentSongEntry(
+                                title = rawTitle,
+                                stationName = station.name,
+                                stationUuid = station.uuid,
+                            )
+                        ) + existing).take(30)
+                        _uiState.update { it.copy(settings = it.settings.copy(recentSongs = updated)) }
+                        preferences.setRecentSongs(updated)
+                    }
+                }
             }
         }
     }
@@ -351,14 +389,20 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                         ?: _uiState.value.favorites.firstOrNull()
                         ?: fetched.firstOrNull()
                 }
+                val effectiveFx = resolveEffectiveAudioFx(selected?.uuid, _uiState.value.settings)
+                AudioEngineBridge.updateConfig(effectiveFx)
                 _uiState.update { state ->
                     state.copy(
                         topStations = fetched,
                         currentStation = selected,
+                        activeAudioFx = effectiveFx,
                         dialFrequencyMhz = selected?.fmFrequencyMhz ?: state.dialFrequencyMhz,
                         isLoadingStations = false,
                         stationLoadError = if (fetched.isEmpty()) "No se encontraron emisoras para esta región." else null,
                     )
+                }
+                if (!autoResumeAttempted && settingsLoadedOnce) {
+                    tryAutoResume(_uiState.value.settings)
                 }
             }.onFailure {
                 _uiState.update { state ->
@@ -548,10 +592,20 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         val enriched = FmRegionalDirectory.enrichForZone(station, _uiState.value.activeZone)
         val favSlot = _uiState.value.favorites.firstOrNull { it.uuid == enriched.uuid }?.presetSlot
         val finalStation = enriched.copy(isFavorite = favSlot != null, presetSlot = favSlot)
+        val effectiveFx = resolveEffectiveAudioFx(finalStation.uuid, _uiState.value.settings)
+        AudioEngineBridge.updateConfig(effectiveFx)
+
+        val updatedRecentStations = (
+            listOf(RecentStationEntry.fromDomain(finalStation)) +
+                _uiState.value.settings.recentStations.filterNot { it.uuid == finalStation.uuid }
+            ).take(20)
+
         _uiState.update {
             it.copy(
                 currentStation = finalStation,
+                activeAudioFx = effectiveFx,
                 dialFrequencyMhz = finalStation.fmFrequencyMhz ?: it.dialFrequencyMhz,
+                settings = it.settings.copy(recentStations = updatedRecentStations),
             )
         }
         playerController.playStation(finalStation)
@@ -562,6 +616,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                 streamUrl = finalStation.streamUrl,
                 freqMhz = finalStation.fmFrequencyMhz,
             )
+            preferences.setRecentStations(updatedRecentStations)
         }
     }
 
@@ -659,6 +714,10 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { preferences.setCarModeLargeUi(enabled) }
     }
 
+    fun setAutoResumeEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferences.setAutoResumeEnabled(enabled) }
+    }
+
     fun setDarkTheme(enabled: Boolean) {
         viewModelScope.launch { preferences.setDarkTheme(enabled) }
     }
@@ -670,14 +729,105 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setAudioChannelMode(mode: AudioChannelMode) {
-        val nextFx = _uiState.value.settings.audioFx.copy(channelMode = mode.name)
+        val nextFx = _uiState.value.activeAudioFx.copy(channelMode = mode.name)
         updateAudioFx(nextFx)
     }
 
     fun updateAudioFx(config: AudioFxConfig) {
         AudioEngineBridge.updateConfig(config)
-        _uiState.update { it.copy(settings = it.settings.copy(audioFx = config)) }
-        viewModelScope.launch { preferences.setAudioFx(config) }
+        val current = _uiState.value.currentStation
+        val hasOverride = current != null && current.uuid in _uiState.value.settings.stationAudioOverrides
+        if (hasOverride && current != null) {
+            val updatedOverride = config.toStationOverride(current.uuid, current.name)
+            val nextOverrides = _uiState.value.settings.stationAudioOverrides + (current.uuid to updatedOverride)
+            _uiState.update {
+                it.copy(
+                    activeAudioFx = config,
+                    settings = it.settings.copy(stationAudioOverrides = nextOverrides),
+                )
+            }
+            viewModelScope.launch { preferences.setStationAudioOverrides(nextOverrides) }
+        } else {
+            _uiState.update {
+                it.copy(
+                    activeAudioFx = config,
+                    settings = it.settings.copy(audioFx = config),
+                )
+            }
+            viewModelScope.launch { preferences.setAudioFx(config) }
+        }
+    }
+
+    fun saveOverrideForCurrentStation(successMessage: String) {
+        val current = _uiState.value.currentStation ?: return
+        val override = _uiState.value.activeAudioFx.toStationOverride(current.uuid, current.name)
+        val nextOverrides = _uiState.value.settings.stationAudioOverrides + (current.uuid to override)
+        _uiState.update { it.copy(settings = it.settings.copy(stationAudioOverrides = nextOverrides)) }
+        viewModelScope.launch { preferences.setStationAudioOverrides(nextOverrides) }
+        _messages.tryEmit(successMessage)
+    }
+
+    fun clearOverrideForCurrentStation(clearedMessage: String) {
+        val current = _uiState.value.currentStation ?: return
+        if (current.uuid !in _uiState.value.settings.stationAudioOverrides) return
+        val nextOverrides = _uiState.value.settings.stationAudioOverrides - current.uuid
+        val globalFx = _uiState.value.settings.audioFx
+        AudioEngineBridge.updateConfig(globalFx)
+        _uiState.update {
+            it.copy(
+                activeAudioFx = globalFx,
+                settings = it.settings.copy(stationAudioOverrides = nextOverrides),
+            )
+        }
+        viewModelScope.launch { preferences.setStationAudioOverrides(nextOverrides) }
+        _messages.tryEmit(clearedMessage)
+    }
+
+    fun setSleepTimer(minutes: Int?, expiredMessage: String) {
+        sleepTimerJob?.cancel()
+        if (minutes == null || minutes <= 0) {
+            _uiState.update { it.copy(sleepTimerRemainingSec = null) }
+            return
+        }
+        val totalSeconds = minutes * 60
+        _uiState.update { it.copy(sleepTimerRemainingSec = totalSeconds) }
+        sleepTimerJob = viewModelScope.launch {
+            var remaining = totalSeconds
+            while (remaining > 0) {
+                delay(1000L)
+                remaining--
+                _uiState.update { it.copy(sleepTimerRemainingSec = remaining.takeIf { r -> r > 0 }) }
+            }
+            stopPlayback()
+            _messages.tryEmit(expiredMessage)
+        }
+    }
+
+    fun clearHistory() {
+        lastRecordedIcyTitle = null
+        _uiState.update {
+            it.copy(
+                settings = it.settings.copy(
+                    recentStations = emptyList(),
+                    recentSongs = emptyList(),
+                )
+            )
+        }
+        viewModelScope.launch {
+            preferences.setRecentStations(emptyList())
+            preferences.setRecentSongs(emptyList())
+        }
+    }
+
+    fun exportFavoritesJson(): String {
+        return repository.exportFavoritesToJson(_uiState.value.favorites)
+    }
+
+    fun importFavoritesJson(json: String, onResult: (Int) -> Unit) {
+        viewModelScope.launch {
+            val count = repository.importFavoritesFromJson(json)
+            onResult(count)
+        }
     }
 
     fun saveCustomEqProfile(name: String) {
@@ -758,7 +908,82 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         return if (favs.size >= 2) favs else _uiState.value.topStations
     }
 
+    private fun resolveEffectiveAudioFx(stationUuid: String?, settings: RadioUserSettings): AudioFxConfig {
+        val override = stationUuid?.let { settings.stationAudioOverrides[it] } ?: return settings.audioFx
+        return AudioFxConfig(
+            eqEnabled = override.eqEnabled,
+            channelMode = override.channelMode,
+            bandMode = override.bandMode,
+            activePresetId = override.activePresetId,
+            gains10 = override.gains10,
+            parametricBands = override.parametricBands,
+            bassBoostPercent = override.bassBoostPercent,
+            virtualizerPercent = override.virtualizerPercent,
+            preampDb = override.preampDb,
+            limiterEnabled = override.limiterEnabled,
+            autoEqProfileId = override.autoEqProfileId,
+            importedAutoEqName = override.importedAutoEqName,
+            importedAutoEqGains10 = override.importedAutoEqGains10,
+        )
+    }
+
+    private fun AudioFxConfig.toStationOverride(uuid: String, name: String): StationAudioOverride {
+        return StationAudioOverride(
+            stationUuid = uuid,
+            stationName = name,
+            channelMode = channelMode,
+            eqEnabled = eqEnabled,
+            bandMode = bandMode,
+            activePresetId = activePresetId,
+            gains10 = gains10,
+            parametricBands = parametricBands,
+            bassBoostPercent = bassBoostPercent,
+            virtualizerPercent = virtualizerPercent,
+            preampDb = preampDb,
+            limiterEnabled = limiterEnabled,
+            autoEqProfileId = autoEqProfileId,
+            importedAutoEqName = importedAutoEqName,
+            importedAutoEqGains10 = importedAutoEqGains10,
+        )
+    }
+
+    private fun tryAutoResume(settings: RadioUserSettings) {
+        if (autoResumeAttempted || !settings.autoResumeEnabled) return
+        val lastUuid = settings.lastStationUuid
+        val lastUrl = settings.lastStationStreamUrl
+        val lastName = settings.lastStationName
+        if (lastUuid.isNullOrBlank() && lastUrl.isNullOrBlank()) return
+
+        val fromKnown = _uiState.value.favorites.firstOrNull { it.uuid == lastUuid }
+            ?: _uiState.value.topStations.firstOrNull { it.uuid == lastUuid }
+            ?: settings.recentStations.firstOrNull { it.uuid == lastUuid }?.toDomain(_uiState.value.activeZone)
+        val fallback = if (!lastUuid.isNullOrBlank() && !lastUrl.isNullOrBlank() && !lastName.isNullOrBlank()) {
+            RadioStation(
+                uuid = lastUuid,
+                name = lastName,
+                streamUrl = lastUrl,
+                faviconUrl = "",
+                country = "",
+                countryCode = settings.countryCodeFilter,
+                state = "",
+                tags = "",
+                codec = "",
+                bitrate = 0,
+                votes = 0,
+                homepage = "",
+                fmFrequencyMhz = settings.lastStationFreqMhz?.toFloatOrNull(),
+                chainId = null,
+            )
+        } else {
+            null
+        }
+        val target = fromKnown ?: fallback ?: return
+        autoResumeAttempted = true
+        playStation(target)
+    }
+
     override fun onCleared() {
+        sleepTimerJob?.cancel()
         zoneTracker.stopTracking()
         playerController.release()
         super.onCleared()

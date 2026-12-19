@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.RadioStation
+import com.example.localization.LocalExtraStrings
 
 @Composable
 fun MiniPlayerBar(
@@ -34,7 +35,11 @@ fun MiniPlayerBar(
     onOpenTuner: () -> Unit,
     onTogglePlayPause: () -> Unit,
     modifier: Modifier = Modifier,
+    isReconnecting: Boolean = false,
+    reconnectAttempt: Int = 0,
+    maxReconnectAttempts: Int = 4,
 ) {
+    val extra = LocalExtraStrings.current
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -81,7 +86,15 @@ fun MiniPlayerBar(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
-                    if (!liveIcyTitle.isNullOrBlank()) {
+                    if (isReconnecting) {
+                        Text(
+                            text = "• ${String.format(extra.reconnectingFormat, reconnectAttempt, maxReconnectAttempts)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else if (!liveIcyTitle.isNullOrBlank()) {
                         Text(
                             text = "• $liveIcyTitle",
                             style = MaterialTheme.typography.bodySmall,
@@ -91,7 +104,7 @@ fun MiniPlayerBar(
                         )
                     } else {
                         Text(
-                            text = "• Sin auriculares",
+                            text = "• ${extra.hwSheetHeadsetMissing}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.secondary,
                             maxLines = 1,
@@ -101,7 +114,7 @@ fun MiniPlayerBar(
                 }
             }
 
-            if (isPlaying && !isBuffering) {
+            if (isPlaying && !isBuffering && !isReconnecting) {
                 EqualizerBars(isPlaying = true, height = 16.dp, barCount = 3)
             }
 
@@ -109,16 +122,16 @@ fun MiniPlayerBar(
                 onClick = onTogglePlayPause,
                 modifier = Modifier.testTag("mini_player_toggle"),
             ) {
-                if (isBuffering) {
+                if (isBuffering || isReconnecting) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(22.dp),
                         strokeWidth = 2.5.dp,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = if (isReconnecting) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                     )
                 } else {
                     Icon(
                         imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (isPlaying) "Pausar radio" else "Reproducir radio",
+                        contentDescription = if (isPlaying) extra.pauseDesc else extra.playDesc,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(28.dp),
                     )

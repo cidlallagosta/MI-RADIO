@@ -22,11 +22,15 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material3.AlertDialog
@@ -46,12 +50,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.RadioStation
 import com.example.data.repository.RadioRepository
+import com.example.localization.LocalExtraStrings
 import com.example.ui.components.EqualizerBars
 import com.example.ui.components.StationArtwork
 import com.example.viewmodel.RadioUiState
@@ -63,10 +69,46 @@ fun FavoritesScreen(
     onRemoveFavorite: (String) -> Unit,
     onMoveSlot: (String, Int) -> Unit,
     onOpenExplore: () -> Unit,
+    onExportFavoritesJson: () -> String,
+    onImportFavoritesJson: (String, (Int) -> Unit) -> Unit,
+    onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val extra = LocalExtraStrings.current
+    val context = LocalContext.current
     var gridMode by remember { mutableStateOf(true) }
     var editingStation by remember { mutableStateOf<RadioStation?>(null) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val ok = runCatching {
+            val json = onExportFavoritesJson()
+            context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(json) } != null
+        }.getOrDefault(false)
+        onShowMessage(if (ok) extra.favoritesExportSuccess else extra.favoritesExportError)
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val json = runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+        }.getOrNull()
+        if (json.isNullOrBlank()) {
+            onShowMessage(extra.favoritesImportError)
+            return@rememberLauncherForActivityResult
+        }
+        onImportFavoritesJson(json) { count ->
+            when {
+                count > 0 -> onShowMessage(String.format(extra.favoritesImportSuccessFormat, count))
+                count == 0 -> onShowMessage(extra.favoritesImportEmpty)
+                else -> onShowMessage(extra.favoritesImportError)
+            }
+        }
+    }
 
     Column(
         modifier = modifier
@@ -74,7 +116,7 @@ fun FavoritesScreen(
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding(),
     ) {
-        // Header with 40-slot memory counter & progress bar
+        // Header with 40-slot memory counter, Export/Import & progress bar
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -86,28 +128,55 @@ fun FavoritesScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Favoritas",
+                        text = extra.favoritesTitle,
                         style = MaterialTheme.typography.headlineLarge,
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                     Text(
-                        text = "${state.favoriteCount} de ${RadioRepository.MAX_FAVORITES} memorias guardadas",
+                        text = String.format(extra.favoritesSubtitleFormat, state.favoriteCount),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
 
-                IconButton(
-                    onClick = { gridMode = !gridMode },
-                    modifier = Modifier.testTag("favorites_toggle_layout"),
-                ) {
-                    Icon(
-                        imageVector = if (gridMode) Icons.Rounded.ViewList else Icons.Rounded.GridView,
-                        contentDescription = if (gridMode) "Ver en lista" else "Ver en botones de coche",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = { exportLauncher.launch("radio_libre_favoritas.json") },
+                        enabled = state.favorites.isNotEmpty(),
+                        modifier = Modifier.testTag("favorites_export_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FileDownload,
+                            contentDescription = extra.favoritesExportDesc,
+                            tint = if (state.favorites.isNotEmpty()) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                            },
+                        )
+                    }
+                    IconButton(
+                        onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                        modifier = Modifier.testTag("favorites_import_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FileUpload,
+                            contentDescription = extra.favoritesImportDesc,
+                            tint = MaterialTheme.colorScheme.secondary,
+                        )
+                    }
+                    IconButton(
+                        onClick = { gridMode = !gridMode },
+                        modifier = Modifier.testTag("favorites_toggle_layout"),
+                    ) {
+                        Icon(
+                            imageVector = if (gridMode) Icons.Rounded.ViewList else Icons.Rounded.GridView,
+                            contentDescription = if (gridMode) "Ver en lista" else "Ver en botones de coche",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                 }
             }
 
@@ -152,12 +221,12 @@ fun FavoritesScreen(
                         }
                     }
                     Text(
-                        text = "0 / 40 memorias libres",
+                        text = extra.favoritesEmptyTitle,
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "Guarda hasta 40 emisoras favoritas para cambiar al instante mientras conduces.",
+                        text = extra.favoritesEmptySubtitle,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

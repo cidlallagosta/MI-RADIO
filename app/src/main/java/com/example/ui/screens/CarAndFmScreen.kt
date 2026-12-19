@@ -51,6 +51,7 @@ import com.example.data.model.FmRegionalDirectory
 import com.example.data.model.FmZone
 import com.example.data.model.PlaybackSourceMode
 import com.example.localization.LocalAppStrings
+import com.example.localization.LocalExtraStrings
 import com.example.viewmodel.RadioUiState
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -69,6 +70,7 @@ fun CarAndFmScreen(
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
+    val extra = LocalExtraStrings.current
     val locationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
         onResult = onLocationPermissionResult,
@@ -91,12 +93,12 @@ fun CarAndFmScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = strings.navCarFm,
+                    text = extra.carFmTitle,
                     style = MaterialTheme.typography.headlineLarge,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
                 Text(
-                    text = "Seguimiento automático por zona y audio sin auriculares",
+                    text = extra.carFmSubtitle,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -146,12 +148,12 @@ fun CarAndFmScreen(
                         )
                         Column {
                             Text(
-                                text = "Seguimiento automático (AF)",
+                                text = extra.carGpsAfToggleTitle,
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = "Busca la frecuencia más fuerte al cambiar de zona",
+                                text = extra.carGpsAfToggleSubtitle,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -180,15 +182,33 @@ fun CarAndFmScreen(
                             tint = if (state.zoneTracking.isTrackingActive) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp),
                         )
-                        Text(
-                            text = if (state.settings.manualZoneId != null) {
-                                "Zona manual fija: ${state.activeZone.displayName} (${state.activeZone.province})"
-                            } else {
-                                state.zoneTracking.statusMessage
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            val detectedProvince = state.zoneTracking.detectedProvince
+                            val statusText = when {
+                                state.settings.manualZoneId != null -> String.format(
+                                    extra.carGpsRepeaterFormat,
+                                    "${state.activeZone.displayName} (${state.activeZone.province})",
+                                )
+                                detectedProvince != null -> String.format(
+                                    extra.carGpsProvinceFormat,
+                                    detectedProvince.name,
+                                    detectedProvince.community,
+                                )
+                                else -> state.zoneTracking.statusMessage
+                            }
+                            Text(
+                                text = statusText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            if (state.settings.manualZoneId == null && detectedProvince != null) {
+                                Text(
+                                    text = String.format(extra.carGpsRepeaterFormat, state.activeZone.displayName),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -200,7 +220,7 @@ fun CarAndFmScreen(
                         modifier = Modifier.testTag("request_location_button"),
                     ) {
                         Text(
-                            if (state.zoneTracking.hasLocationPermission) "Actualizar GPS" else "Activar GPS de zona"
+                            if (state.zoneTracking.hasLocationPermission) extra.carGpsActiveBadge else extra.carGpsActivateButton
                         )
                     }
                     if (state.settings.manualZoneId != null) {
@@ -213,7 +233,7 @@ fun CarAndFmScreen(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                 Text(
-                    text = "Seleccionar provincia / zona FM",
+                    text = extra.carManualZoneTitle,
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -356,12 +376,12 @@ fun CarAndFmScreen(
                         )
                         Column {
                             Text(
-                                text = "Modo Coche (botones grandes)",
+                                text = extra.carLargeModeTitle,
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = "Nombre de emisora y controles extra grandes",
+                                text = extra.carLargeModeSubtitle,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -393,12 +413,12 @@ fun CarAndFmScreen(
                         )
                         Column {
                             Text(
-                                text = "Tema oscuro nocturno",
+                                text = strings.darkThemeLabel,
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = "Reduce deslumbramiento conduciendo de noche",
+                                text = strings.darkThemeSubtitle,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
