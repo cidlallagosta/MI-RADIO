@@ -38,7 +38,7 @@ data class FavoriteBackupItem(
 @JsonClass(generateAdapter = true)
 data class FavoritesBackupPayload(
     val version: Int = 1,
-    val app: String = "RADIO LIBRE",
+    val app: String = "Mi RADIO",
     val exportedAtMs: Long = System.currentTimeMillis(),
     val favorites: List<FavoriteBackupItem> = emptyList(),
 )

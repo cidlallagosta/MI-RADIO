@@ -218,7 +218,7 @@ class RadioPlayerController(context: Context) {
                     }
                 }
             )
-            .setAlbumTitle("RADIO LIBRE • Sin auriculares")
+            .setAlbumTitle("Mi RADIO • Sin auriculares")
             .apply {
                 if (station.faviconUrl.startsWith("http")) {
                     setArtworkUri(Uri.parse(station.faviconUrl))

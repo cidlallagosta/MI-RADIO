@@ -28,6 +28,9 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.StayCurrentLandscape
+import androidx.compose.material.icons.rounded.StayCurrentPortrait
 import androidx.compose.material.icons.rounded.SurroundSound
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
@@ -51,6 +54,7 @@ import com.example.data.model.AppLanguage
 import com.example.data.model.AudioChannelMode
 import com.example.data.model.AutoEqProfile
 import com.example.data.model.EqBandMode
+import com.example.data.model.ScreenOrientationMode
 import com.example.localization.LocalAppStrings
 import com.example.localization.LocalExtraStrings
 import com.example.viewmodel.RadioUiState
@@ -62,6 +66,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit,
     onSetChannelMode: (AudioChannelMode) -> Unit,
+    onSetScreenOrientation: (ScreenOrientationMode) -> Unit,
     onOpenEqualizer: () -> Unit,
     onSetCarMode: (Boolean) -> Unit,
     onSetDarkTheme: (Boolean) -> Unit,
@@ -406,7 +411,95 @@ fun SettingsScreen(
             }
         }
 
-        // Card 4: Display & Driving Preferences
+        // Card 4: Screen Orientation (Automática / Vertical / Horizontal)
+        val orientationMode = state.settings.screenOrientation
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = when (orientationMode) {
+                            ScreenOrientationMode.AUTO -> Icons.Rounded.ScreenRotation
+                            ScreenOrientationMode.PORTRAIT -> Icons.Rounded.StayCurrentPortrait
+                            ScreenOrientationMode.LANDSCAPE -> Icons.Rounded.StayCurrentLandscape
+                        },
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = extra.orientationTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = extra.orientationSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        ChannelSegmentButton(
+                            selected = orientationMode == ScreenOrientationMode.AUTO,
+                            label = extra.orientationAuto,
+                            onClick = { onSetScreenOrientation(ScreenOrientationMode.AUTO) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("orientation_mode_auto_button"),
+                        )
+                        ChannelSegmentButton(
+                            selected = orientationMode == ScreenOrientationMode.PORTRAIT,
+                            label = extra.orientationPortrait,
+                            onClick = { onSetScreenOrientation(ScreenOrientationMode.PORTRAIT) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("orientation_mode_portrait_button"),
+                        )
+                        ChannelSegmentButton(
+                            selected = orientationMode == ScreenOrientationMode.LANDSCAPE,
+                            label = extra.orientationLandscape,
+                            onClick = { onSetScreenOrientation(ScreenOrientationMode.LANDSCAPE) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("orientation_mode_landscape_button"),
+                        )
+                    }
+                }
+
+                Text(
+                    text = when (orientationMode) {
+                        ScreenOrientationMode.AUTO -> extra.orientationAutoHint
+                        ScreenOrientationMode.PORTRAIT -> extra.orientationPortraitHint
+                        ScreenOrientationMode.LANDSCAPE -> extra.orientationLandscapeHint
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.secondary,
+                )
+            }
+        }
+
+        // Card 5: Display & Driving Preferences
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainer,

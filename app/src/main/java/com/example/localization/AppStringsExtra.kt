@@ -111,6 +111,17 @@ data class ExtraAppStrings(
     val searchNoResults: String,
     val exploreLoading: String,
     val closeLabel: String,
+    // Screen orientation
+    val orientationTitle: String,
+    val orientationSubtitle: String,
+    val orientationAuto: String,
+    val orientationPortrait: String,
+    val orientationLandscape: String,
+    val orientationAutoHint: String,
+    val orientationPortraitHint: String,
+    val orientationLandscapeHint: String,
+    val orientationButtonDesc: String,
+    val orientationToastFormat: String, // "Orientación: %1$s"
 )
 
 val ExtraSpanishStrings = ExtraAppStrings(
@@ -196,7 +207,7 @@ val ExtraSpanishStrings = ExtraAppStrings(
     hwSheetNotSupported = "No detectado",
     hwSheetHeadsetConnected = "Auriculares con cable conectados",
     hwSheetHeadsetMissing = "Sin auriculares de antena conectados",
-    hwSheetExplanation = "La radio FM física necesita chip FM interno y auriculares con cable como antena. Cuando no están disponibles, RADIO LIBRE usa streaming en directo por Internet.",
+    hwSheetExplanation = "La radio FM física necesita chip FM interno y auriculares con cable como antena. Cuando no están disponibles, Mi RADIO usa streaming en directo por Internet.",
     provinceFilterHint = "Buscar provincia o ciudad…",
     provinceAllCommunities = "Todas",
     provinceLocalTitle = "Emisoras locales",
@@ -211,6 +222,16 @@ val ExtraSpanishStrings = ExtraAppStrings(
     searchNoResults = "Sin resultados para esta búsqueda",
     exploreLoading = "Cargando emisoras…",
     closeLabel = "Cerrar",
+    orientationTitle = "Orientación de pantalla",
+    orientationSubtitle = "Fija vertical/horizontal o gira según el móvil",
+    orientationAuto = "Auto",
+    orientationPortrait = "Vertical",
+    orientationLandscape = "Horizontal",
+    orientationAutoHint = "Gira automáticamente si la rotación está activa en el dispositivo",
+    orientationPortraitHint = "Bloqueada en modo vertical",
+    orientationLandscapeHint = "Bloqueada en modo horizontal (ideal para soporte de coche)",
+    orientationButtonDesc = "Cambiar orientación de pantalla",
+    orientationToastFormat = "Orientación: %1\$s",
 )
 
 val ExtraCatalanStrings = ExtraSpanishStrings.copy(
@@ -293,7 +314,7 @@ val ExtraCatalanStrings = ExtraSpanishStrings.copy(
     hwSheetNotSupported = "No detectat",
     hwSheetHeadsetConnected = "Auriculars amb cable connectats",
     hwSheetHeadsetMissing = "Sense auriculars d'antena connectats",
-    hwSheetExplanation = "La ràdio FM física necessita xip FM intern i auriculars amb cable com a antena. Quan no estan disponibles, RADIO LIBRE fa servir streaming per Internet.",
+    hwSheetExplanation = "La ràdio FM física necessita xip FM intern i auriculars amb cable com a antena. Quan no estan disponibles, Mi RADIO fa servir streaming per Internet.",
     provinceFilterHint = "Cercar província o ciutat…",
     provinceAllCommunities = "Totes",
     provinceLocalTitle = "Emissores locals",
@@ -308,6 +329,16 @@ val ExtraCatalanStrings = ExtraSpanishStrings.copy(
     searchNoResults = "Sense resultats per a aquesta cerca",
     exploreLoading = "Carregant emissores…",
     closeLabel = "Tancar",
+    orientationTitle = "Orientació de la pantalla",
+    orientationSubtitle = "Fixa vertical/horitzontal o gira segons el mòbil",
+    orientationAuto = "Auto",
+    orientationPortrait = "Vertical",
+    orientationLandscape = "Horitzontal",
+    orientationAutoHint = "Gira automàticament si la rotació està activa al dispositiu",
+    orientationPortraitHint = "Bloquejada en mode vertical",
+    orientationLandscapeHint = "Bloquejada en mode horitzontal (ideal per al cotxe)",
+    orientationButtonDesc = "Canviar orientació de pantalla",
+    orientationToastFormat = "Orientació: %1\$s",
 )
 
 val ExtraBasqueStrings = ExtraSpanishStrings.copy(
@@ -403,6 +434,16 @@ val ExtraBasqueStrings = ExtraSpanishStrings.copy(
     searchNoResults = "Ez dago emaitzarik bilaketa honetarako",
     exploreLoading = "Irratiak kargatzen…",
     closeLabel = "Itxi",
+    orientationTitle = "Pantailaren orientazioa",
+    orientationSubtitle = "Finkatu bertikal/horizontal edo biratu gailuaren arabera",
+    orientationAuto = "Auto",
+    orientationPortrait = "Bertikala",
+    orientationLandscape = "Horizontala",
+    orientationAutoHint = "Automatikoki biratzen da gailuan biraketa aktibo badago",
+    orientationPortraitHint = "Modu bertikalean blokeatuta",
+    orientationLandscapeHint = "Modu horizontalean blokeatuta (autorako aproposa)",
+    orientationButtonDesc = "Pantailaren orientazioa aldatu",
+    orientationToastFormat = "Orientazioa: %1\$s",
 )
 
 val ExtraGalicianStrings = ExtraSpanishStrings.copy(
@@ -497,6 +538,16 @@ val ExtraGalicianStrings = ExtraSpanishStrings.copy(
     searchNoResults = "Sen resultados para esta busca",
     exploreLoading = "Cargando emisoras…",
     closeLabel = "Pechar",
+    orientationTitle = "Orientación da pantalla",
+    orientationSubtitle = "Fixa vertical/horizontal ou xira segundo o móbil",
+    orientationAuto = "Auto",
+    orientationPortrait = "Vertical",
+    orientationLandscape = "Horizontal",
+    orientationAutoHint = "Xira automaticamente se a rotación está activa no dispositivo",
+    orientationPortraitHint = "Bloqueada en modo vertical",
+    orientationLandscapeHint = "Bloqueada en modo horizontal (ideal para o coche)",
+    orientationButtonDesc = "Cambiar orientación da pantalla",
+    orientationToastFormat = "Orientación: %1\$s",
 )
 
 val ExtraEnglishStrings = ExtraAppStrings(
@@ -582,7 +633,7 @@ val ExtraEnglishStrings = ExtraAppStrings(
     hwSheetNotSupported = "Not detected",
     hwSheetHeadsetConnected = "Wired headset connected",
     hwSheetHeadsetMissing = "No wired antenna headset",
-    hwSheetExplanation = "Hardware FM radio requires an internal FM chip and wired headphones as an antenna. When unavailable, RADIO LIBRE plays live Internet streams.",
+    hwSheetExplanation = "Hardware FM radio requires an internal FM chip and wired headphones as an antenna. When unavailable, Mi RADIO plays live Internet streams.",
     provinceFilterHint = "Search province or city…",
     provinceAllCommunities = "All",
     provinceLocalTitle = "Local stations",
@@ -597,6 +648,16 @@ val ExtraEnglishStrings = ExtraAppStrings(
     searchNoResults = "No results for this search",
     exploreLoading = "Loading stations…",
     closeLabel = "Close",
+    orientationTitle = "Screen orientation",
+    orientationSubtitle = "Lock portrait/landscape or follow device rotation",
+    orientationAuto = "Auto",
+    orientationPortrait = "Portrait",
+    orientationLandscape = "Landscape",
+    orientationAutoHint = "Rotates automatically when device auto-rotate is enabled",
+    orientationPortraitHint = "Locked to portrait mode",
+    orientationLandscapeHint = "Locked to landscape mode (great for car mounts)",
+    orientationButtonDesc = "Change screen orientation",
+    orientationToastFormat = "Orientation: %1\$s",
 )
 
 fun resolveExtraStrings(language: AppLanguage): ExtraAppStrings {

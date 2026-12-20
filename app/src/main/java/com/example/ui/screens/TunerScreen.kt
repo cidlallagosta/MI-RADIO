@@ -31,6 +31,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
@@ -42,14 +43,19 @@ import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.StayCurrentLandscape
+import androidx.compose.material.icons.rounded.StayCurrentPortrait
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -60,6 +66,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,6 +84,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.AudioChannelMode
 import com.example.data.model.RadioStation
+import com.example.data.model.ScreenOrientationMode
 import com.example.localization.LocalAppStrings
 import com.example.localization.LocalExtraStrings
 import com.example.ui.components.EqualizerBars
@@ -100,6 +111,7 @@ fun TunerScreen(
     onOpenExplore: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
+    onSetScreenOrientation: (ScreenOrientationMode) -> Unit,
     onOpenEqualizer: () -> Unit,
     onOpenSleepTimer: () -> Unit,
     onOpenHistory: () -> Unit,
@@ -111,6 +123,7 @@ fun TunerScreen(
     val extra = LocalExtraStrings.current
     val carMode = state.settings.carModeLargeUi
     val current = state.currentStation
+    var showOrientationMenu by remember { mutableStateOf(false) }
     val dialMarkers = (state.favorites + state.topStations)
         .mapNotNull { it.fmFrequencyMhz }
         .distinct()
@@ -167,7 +180,7 @@ fun TunerScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "RADIO LIBRE",
+                            text = "Mi RADIO",
                             style = MaterialTheme.typography.headlineMedium,
                             color = MaterialTheme.colorScheme.onBackground,
                             maxLines = 1,
@@ -183,9 +196,82 @@ fun TunerScreen(
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        Box {
+                            val activeOrientation = state.settings.screenOrientation
+                            FilledTonalIconButton(
+                                onClick = { showOrientationMenu = true },
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = if (activeOrientation == ScreenOrientationMode.AUTO) {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    } else {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    },
+                                    contentColor = if (activeOrientation == ScreenOrientationMode.AUTO) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.secondary
+                                    },
+                                ),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("tuner_orientation_button"),
+                            ) {
+                                Icon(
+                                    imageVector = when (activeOrientation) {
+                                        ScreenOrientationMode.AUTO -> Icons.Rounded.ScreenRotation
+                                        ScreenOrientationMode.PORTRAIT -> Icons.Rounded.StayCurrentPortrait
+                                        ScreenOrientationMode.LANDSCAPE -> Icons.Rounded.StayCurrentLandscape
+                                    },
+                                    contentDescription = extra.orientationButtonDesc,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+
+                            DropdownMenu(
+                                expanded = showOrientationMenu,
+                                onDismissRequest = { showOrientationMenu = false },
+                            ) {
+                                val options = listOf(
+                                    Triple(ScreenOrientationMode.AUTO, extra.orientationAuto, Icons.Rounded.ScreenRotation),
+                                    Triple(ScreenOrientationMode.PORTRAIT, extra.orientationPortrait, Icons.Rounded.StayCurrentPortrait),
+                                    Triple(ScreenOrientationMode.LANDSCAPE, extra.orientationLandscape, Icons.Rounded.StayCurrentLandscape),
+                                )
+                                options.forEach { (mode, label, icon) ->
+                                    val selected = activeOrientation == mode
+                                    DropdownMenuItem(
+                                        text = { Text(label) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = icon,
+                                                contentDescription = null,
+                                                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        },
+                                        trailingIcon = if (selected) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Check,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                        onClick = {
+                                            showOrientationMenu = false
+                                            onSetScreenOrientation(mode)
+                                        },
+                                        modifier = Modifier.testTag("tuner_orientation_option_${mode.name.lowercase()}"),
+                                    )
+                                }
+                            }
+                        }
+
                         FilledTonalIconButton(
                             onClick = onOpenSearch,
                             colors = IconButtonDefaults.filledTonalIconButtonColors(

@@ -24,6 +24,7 @@ import com.example.data.model.RadioStation
 import com.example.data.model.RecentSongEntry
 import com.example.data.model.RecentStationEntry
 import com.example.data.model.SavedEqProfile
+import com.example.data.model.ScreenOrientationMode
 import com.example.data.model.SpanishProvince
 import com.example.data.model.StationAudioOverride
 import com.example.data.repository.FavoriteResult
@@ -726,6 +727,11 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         applySystemAppLocale(getApplication(), language)
         _uiState.update { it.copy(settings = it.settings.copy(appLanguage = language)) }
         viewModelScope.launch { preferences.setAppLanguage(language) }
+    }
+
+    fun setScreenOrientation(mode: ScreenOrientationMode) {
+        _uiState.update { it.copy(settings = it.settings.copy(screenOrientation = mode)) }
+        viewModelScope.launch { preferences.setScreenOrientation(mode) }
     }
 
     fun setAudioChannelMode(mode: AudioChannelMode) {

@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">RADIO LIBRE</string>
+    <string name="app_name">Mi RADIO</string>
     <string name="tab_tuner">Sintonizador</string>
     <string name="tab_favorites">Favoritas</string>
     <string name="tab_explore">Emisoras</string>
@@ -13,5 +13,5 @@
     <string name="antenna_free_mode">Sen auriculares</string>
     <string name="auto_follow_af">Seguimento AF no coche</string>
     <string name="notification_channel_name">Reprodución de radio</string>
-    <string name="notification_channel_desc">Controis de RADIO LIBRE en segundo plano e pantalla de bloqueo</string>
+    <string name="notification_channel_desc">Controis de Mi RADIO en segundo plano e pantalla de bloqueo</string>
 </resources>

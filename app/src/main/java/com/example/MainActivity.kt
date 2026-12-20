@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -54,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
+import com.example.data.model.ScreenOrientationMode
 import com.example.localization.LocalAppStrings
 import com.example.localization.LocalExtraStrings
 import com.example.localization.resolveAppStrings
@@ -82,6 +84,13 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
+            LaunchedEffect(state.settings.screenOrientation) {
+                requestedOrientation = when (state.settings.screenOrientation) {
+                    ScreenOrientationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    ScreenOrientationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    ScreenOrientationMode.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                }
+            }
             OndaLibreTheme(darkTheme = state.settings.darkThemeEnabled) {
                 OndaLibreApp(viewModel = viewModel)
             }
@@ -297,6 +306,15 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
                                     currentDestination = AppDestination.EXPLORE
                                 },
                                 onOpenSettings = { showSettings = true },
+                                onSetScreenOrientation = { mode ->
+                                    viewModel.setScreenOrientation(mode)
+                                    val label = when (mode) {
+                                        ScreenOrientationMode.AUTO -> extraStrings.orientationAuto
+                                        ScreenOrientationMode.PORTRAIT -> extraStrings.orientationPortrait
+                                        ScreenOrientationMode.LANDSCAPE -> extraStrings.orientationLandscape
+                                    }
+                                    viewModel.emitMessage(String.format(extraStrings.orientationToastFormat, label))
+                                },
                                 onOpenEqualizer = { showEqualizer = true },
                                 onOpenSleepTimer = { showSleepTimer = true },
                                 onOpenHistory = { showHistory = true },
@@ -366,6 +384,7 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
                             onBack = { showSettings = false },
                             onSelectLanguage = { viewModel.setAppLanguage(it) },
                             onSetChannelMode = { viewModel.setAudioChannelMode(it) },
+                            onSetScreenOrientation = { viewModel.setScreenOrientation(it) },
                             onOpenEqualizer = { showEqualizer = true },
                             onSetCarMode = { viewModel.setCarModeLargeUi(it) },
                             onSetDarkTheme = { viewModel.setDarkTheme(it) },

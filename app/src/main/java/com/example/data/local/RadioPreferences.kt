@@ -13,6 +13,7 @@ import com.example.data.model.PlaybackSourceMode
 import com.example.data.model.RecentSongEntry
 import com.example.data.model.RecentStationEntry
 import com.example.data.model.SavedEqProfile
+import com.example.data.model.ScreenOrientationMode
 import com.example.data.model.StationAudioOverride
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
@@ -35,6 +36,7 @@ data class RadioUserSettings(
     val lastStationStreamUrl: String? = null,
     val lastStationFreqMhz: String? = null,
     val appLanguage: AppLanguage = AppLanguage.SPANISH,
+    val screenOrientation: ScreenOrientationMode = ScreenOrientationMode.AUTO,
     val audioFx: AudioFxConfig = AudioFxConfig(),
     val savedEqProfiles: List<SavedEqProfile> = emptyList(),
     val stationAudioOverrides: Map<String, StationAudioOverride> = emptyMap(),
@@ -85,6 +87,7 @@ class RadioPreferences(private val context: Context) {
         val LAST_URL = stringPreferencesKey("last_station_url")
         val LAST_FREQ = stringPreferencesKey("last_station_freq")
         val APP_LANGUAGE = stringPreferencesKey("app_language")
+        val SCREEN_ORIENTATION = stringPreferencesKey("screen_orientation_mode")
         val AUDIO_FX_JSON = stringPreferencesKey("audio_fx_json")
         val SAVED_EQ_PROFILES_JSON = stringPreferencesKey("saved_eq_profiles_json")
         val STATION_AUDIO_OVERRIDES_JSON = stringPreferencesKey("station_audio_overrides_json")
@@ -99,6 +102,7 @@ class RadioPreferences(private val context: Context) {
 
         val langTag = prefs[Keys.APP_LANGUAGE]
         val appLanguage = if (langTag == null) AppLanguage.SPANISH else AppLanguage.fromTag(langTag)
+        val screenOrientation = ScreenOrientationMode.fromName(prefs[Keys.SCREEN_ORIENTATION])
 
         val audioFx = prefs[Keys.AUDIO_FX_JSON]?.let { json ->
             runCatching { audioFxAdapter.fromJson(json) }.getOrNull()
@@ -133,6 +137,7 @@ class RadioPreferences(private val context: Context) {
             lastStationStreamUrl = prefs[Keys.LAST_URL],
             lastStationFreqMhz = prefs[Keys.LAST_FREQ],
             appLanguage = appLanguage,
+            screenOrientation = screenOrientation,
             audioFx = audioFx,
             savedEqProfiles = savedProfiles,
             stationAudioOverrides = overrides,
@@ -174,6 +179,10 @@ class RadioPreferences(private val context: Context) {
 
     suspend fun setAppLanguage(language: AppLanguage) {
         context.radioDataStore.edit { it[Keys.APP_LANGUAGE] = language.tag }
+    }
+
+    suspend fun setScreenOrientation(mode: ScreenOrientationMode) {
+        context.radioDataStore.edit { it[Keys.SCREEN_ORIENTATION] = mode.name }
     }
 
     suspend fun setAudioFx(config: AudioFxConfig) {

@@ -143,7 +143,7 @@ fun FavoritesScreen(
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
-                        onClick = { exportLauncher.launch("radio_libre_favoritas.json") },
+                        onClick = { exportLauncher.launch("mi_radio_favoritas.json") },
                         enabled = state.favorites.isNotEmpty(),
                         modifier = Modifier.testTag("favorites_export_button"),
                     ) {

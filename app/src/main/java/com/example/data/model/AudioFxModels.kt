@@ -19,6 +19,24 @@ enum class AppLanguage(val tag: String, val nativeName: String) {
     }
 }
 
+enum class ScreenOrientationMode {
+    AUTO,
+    PORTRAIT,
+    LANDSCAPE,
+    ;
+
+    fun next(): ScreenOrientationMode = when (this) {
+        AUTO -> PORTRAIT
+        PORTRAIT -> LANDSCAPE
+        LANDSCAPE -> AUTO
+    }
+
+    companion object {
+        fun fromName(name: String?): ScreenOrientationMode =
+            entries.firstOrNull { it.name == name } ?: AUTO
+    }
+}
+
 enum class AudioChannelMode {
     STEREO,
     MONO,

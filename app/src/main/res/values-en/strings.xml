@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">RADIO LIBRE</string>
+    <string name="app_name">Mi RADIO</string>
     <string name="tab_tuner">Tuner</string>
     <string name="tab_favorites">Favorites</string>
     <string name="tab_explore">Stations</string>
@@ -13,5 +13,5 @@
     <string name="antenna_free_mode">Headphone-free</string>
     <string name="auto_follow_af">Auto AF tracking</string>
     <string name="notification_channel_name">Radio Playback</string>
-    <string name="notification_channel_desc">RADIO LIBRE background and lock screen controls</string>
+    <string name="notification_channel_desc">Mi RADIO background and lock screen controls</string>
 </resources>
