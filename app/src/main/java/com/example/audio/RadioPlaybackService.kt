@@ -20,6 +20,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.MainActivity
 import com.example.R
+import com.example.data.model.AudioFxConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -39,10 +40,11 @@ class RadioPlaybackService : MediaSessionService() {
     private val dspProcessor = RadioDspAudioProcessor()
     private var effectsController: AudioEffectsController? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var lastAudioSessionId: Int = 0
 
     override fun onCreate() {
         super.onCreate()
-        createNotificationChannel()
+        runCatching { createNotificationChannel() }
         effectsController = AudioEffectsController(this)
         dspProcessor.updateConfig(AudioEngineBridge.config.value)
 
@@ -83,28 +85,31 @@ class RadioPlaybackService : MediaSessionService() {
 
         player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                lastAudioSessionId = audioSessionId
                 if (audioSessionId > 0) {
-                    serviceScope.launch(Dispatchers.Default) {
-                        effectsController?.attach(audioSessionId, AudioEngineBridge.config.value)
-                    }
+                    dispatchEffectsAttach(audioSessionId, AudioEngineBridge.config.value)
                 }
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (isPlaying && player.audioSessionId > 0) {
-                    serviceScope.launch(Dispatchers.Default) {
-                        effectsController?.attach(player.audioSessionId, AudioEngineBridge.config.value)
+                if (isPlaying) {
+                    // Read ExoPlayer property strictly on the main thread
+                    val sessionId = player.audioSessionId
+                    lastAudioSessionId = sessionId
+                    if (sessionId > 0) {
+                        dispatchEffectsAttach(sessionId, AudioEngineBridge.config.value)
                     }
                 }
             }
         })
 
-        serviceScope.launch(Dispatchers.Default) {
+        // Collect on Dispatchers.Main.immediate so player.audioSessionId is never read off-thread
+        serviceScope.launch {
             AudioEngineBridge.config.collect { fxConfig ->
                 dspProcessor.updateConfig(fxConfig)
-                val sessionId = player.audioSessionId
+                val sessionId = player.audioSessionId.takeIf { it > 0 } ?: lastAudioSessionId
                 if (sessionId > 0) {
-                    effectsController?.attach(sessionId, fxConfig)
+                    dispatchEffectsAttach(sessionId, fxConfig)
                 }
             }
         }
@@ -124,6 +129,13 @@ class RadioPlaybackService : MediaSessionService() {
             .build()
     }
 
+    private fun dispatchEffectsAttach(sessionId: Int, fxConfig: AudioFxConfig) {
+        val controller = effectsController ?: return
+        serviceScope.launch(Dispatchers.IO) {
+            runCatching { controller.attach(sessionId, fxConfig) }
+        }
+    }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
         return mediaSession
     }
@@ -137,11 +149,11 @@ class RadioPlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         serviceScope.cancel()
-        effectsController?.release()
+        effectsController?.shutdown()
         effectsController = null
         mediaSession?.run {
-            player.release()
-            release()
+            runCatching { player.release() }
+            runCatching { release() }
             mediaSession = null
         }
         super.onDestroy()

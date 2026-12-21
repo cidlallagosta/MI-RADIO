@@ -60,9 +60,11 @@ import com.example.localization.LocalAppStrings
 import com.example.localization.LocalExtraStrings
 import com.example.localization.resolveAppStrings
 import com.example.localization.resolveExtraStrings
+import com.example.diagnostics.CrashReportManager
 import com.example.ui.components.HardwareFmInfoSheet
 import com.example.ui.components.ListeningHistorySheet
 import com.example.ui.components.MiniPlayerBar
+import com.example.ui.components.PendingCrashPromptDialog
 import com.example.ui.components.SleepTimerSheet
 import com.example.ui.navigation.AppDestination
 import com.example.ui.screens.EqualizerScreen
@@ -84,10 +86,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
             LaunchedEffect(state.settings.screenOrientation) {
-                requestedOrientation = when (state.settings.screenOrientation) {
+                val desiredOrientation = when (state.settings.screenOrientation) {
                     ScreenOrientationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                     ScreenOrientationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                     ScreenOrientationMode.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                }
+                if (requestedOrientation != desiredOrientation) {
+                    runCatching { requestedOrientation = desiredOrientation }
                 }
             }
             OndaLibreTheme(darkTheme = state.settings.darkThemeEnabled) {
@@ -101,6 +106,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun OndaLibreApp(viewModel: RadioViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val pendingCrash by CrashReportManager.pendingCrash.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val appStrings = remember(state.settings.appLanguage) {
@@ -400,6 +406,7 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
                             onToggleAutoCheckUpdates = { viewModel.setAutoCheckUpdates(it) },
                             onSaveUpdateRepoSlug = { viewModel.setUpdateRepoSlug(it) },
                             onCheckUpdatesNow = { viewModel.checkForAppUpdates(it) },
+                            onShowMessage = { viewModel.emitMessage(it) },
                         )
                     }
 
@@ -459,6 +466,32 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
             onPlayStation = playStationWithNotifCheck,
             onClearHistory = { viewModel.clearHistory() },
             onDismiss = { showHistory = false },
+        )
+    }
+
+    pendingCrash?.let { report ->
+        PendingCrashPromptDialog(
+            report = report,
+            repoSlug = state.settings.updateRepoSlug,
+            onCopy = {
+                CrashReportManager.copyToClipboard(context, report)
+                viewModel.emitMessage("Informe copiado. Ya puedes pegarlo aquí.")
+                CrashReportManager.dismissPendingCrash(context)
+            },
+            onShare = {
+                CrashReportManager.shareReport(context, report)
+                CrashReportManager.dismissPendingCrash(context)
+            },
+            onOpenGitHub = {
+                val opened = CrashReportManager.openGitHubIssue(context, state.settings.updateRepoSlug, report)
+                if (!opened) {
+                    viewModel.emitMessage("Configura usuario/repositorio en Ajustes → Actualizaciones.")
+                }
+                CrashReportManager.dismissPendingCrash(context)
+            },
+            onDismiss = {
+                CrashReportManager.dismissPendingCrash(context)
+            },
         )
     }
     }

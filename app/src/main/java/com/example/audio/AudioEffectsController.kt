@@ -35,114 +35,140 @@ class AudioEffectsController(context: Context) {
         44f, 88f, 177f, 355f, 707f, 1414f, 2828f, 5657f, 11314f, 20000f,
     )
 
+    private val lock = Any()
+
+    @Volatile
+    private var isShutdown: Boolean = false
+
     fun attach(audioSessionId: Int, initialConfig: AudioFxConfig) {
-        if (audioSessionId <= 0 || audioSessionId == currentSessionId) {
-            if (audioSessionId > 0) apply(initialConfig)
-            return
-        }
-        release()
-        currentSessionId = audioSessionId
+        synchronized(lock) {
+            if (isShutdown || audioSessionId <= 0) return
+            if (audioSessionId == currentSessionId) {
+                applyLocked(initialConfig)
+                return
+            }
+            releaseLocked()
+            currentSessionId = audioSessionId
 
-        var hasDp = false
-        var hasEq = false
-        var hasBass = false
-        var hasVirt = false
-        var hasLoud = false
+            var hasDp = false
+            var hasEq = false
+            var hasBass = false
+            var hasVirt = false
+            var hasLoud = false
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            runCatching {
-                val dpConfig = DynamicsProcessing.Config.Builder(
-                    DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
-                    2,
-                    true, 10,
-                    false, 0,
-                    false, 0,
-                    true,
-                ).build()
-                dynamicsProcessing = DynamicsProcessing(0, audioSessionId, dpConfig).apply {
-                    val eq = DynamicsProcessing.Eq(true, true, 10)
-                    for (i in 0 until 10) {
-                        eq.getBand(i).apply {
-                            isEnabled = true
-                            cutoffFrequency = bandCutoffFreqs10[i]
-                            gain = 0f
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !isShutdown) {
+                runCatching {
+                    val dpConfig = DynamicsProcessing.Config.Builder(
+                        DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                        2,
+                        true, 10,
+                        false, 0,
+                        false, 0,
+                        true,
+                    ).build()
+                    dynamicsProcessing = DynamicsProcessing(0, audioSessionId, dpConfig).apply {
+                        val eq = DynamicsProcessing.Eq(true, true, 10)
+                        for (i in 0 until 10) {
+                            eq.getBand(i).apply {
+                                isEnabled = true
+                                cutoffFrequency = bandCutoffFreqs10[i]
+                                gain = 0f
+                            }
                         }
+                        setPreEqAllChannelsTo(eq)
+
+                        val limiter = DynamicsProcessing.Limiter(
+                            true,
+                            true,
+                            0,
+                            1f,
+                            60f,
+                            4f,
+                            -0.5f,
+                            0f,
+                        )
+                        setLimiterAllChannelsTo(limiter)
+                        enabled = true
                     }
-                    setPreEqAllChannelsTo(eq)
-
-                    val limiter = DynamicsProcessing.Limiter(
-                        true,
-                        true,
-                        0,
-                        1f,
-                        60f,
-                        4f,
-                        -0.5f,
-                        0f,
-                    )
-                    setLimiterAllChannelsTo(limiter)
-                    enabled = true
+                    hasDp = true
                 }
-                hasDp = true
             }
-        }
 
-        if (!hasDp) {
-            runCatching {
-                nativeEqualizer = Equalizer(0, audioSessionId).apply {
-                    enabled = true
+            if (!hasDp && !isShutdown) {
+                runCatching {
+                    nativeEqualizer = Equalizer(0, audioSessionId).apply {
+                        enabled = true
+                    }
+                    hasEq = true
                 }
-                hasEq = true
             }
-        }
 
-        runCatching {
-            bassBoost = BassBoost(0, audioSessionId).apply {
-                enabled = true
+            if (!isShutdown) {
+                runCatching {
+                    bassBoost = BassBoost(0, audioSessionId).apply {
+                        enabled = true
+                    }
+                    hasBass = true
+                }
             }
-            hasBass = true
-        }
 
-        runCatching {
-            virtualizer = Virtualizer(0, audioSessionId).apply {
-                enabled = true
+            if (!isShutdown) {
+                runCatching {
+                    virtualizer = Virtualizer(0, audioSessionId).apply {
+                        enabled = true
+                    }
+                    hasVirt = true
+                }
             }
-            hasVirt = true
-        }
 
-        runCatching {
-            loudnessEnhancer = LoudnessEnhancer(audioSessionId).apply {
-                enabled = true
+            if (!isShutdown) {
+                runCatching {
+                    loudnessEnhancer = LoudnessEnhancer(audioSessionId).apply {
+                        enabled = true
+                    }
+                    hasLoud = true
+                }
             }
-            hasLoud = true
+
+            if (isShutdown) {
+                releaseLocked()
+                return
+            }
+
+            val hasSpatializer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S_V2) {
+                runCatching {
+                    val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                    val sp = am?.spatializer
+                    sp != null && sp.immersiveAudioLevel != android.media.Spatializer.SPATIALIZER_IMMERSIVE_LEVEL_NONE
+                }.getOrDefault(false)
+            } else {
+                false
+            }
+
+            AudioEngineBridge.updateCapabilities(
+                AudioHardwareCapabilities(
+                    hasDynamicsProcessing = hasDp,
+                    hasNativeEqualizer = hasEq,
+                    hasBassBoost = hasBass,
+                    hasVirtualizer = hasVirt,
+                    hasLoudnessEnhancer = hasLoud,
+                    hasSpatializer = hasSpatializer,
+                    audioSessionId = audioSessionId,
+                ),
+            )
+
+            applyLocked(initialConfig)
         }
-
-        val hasSpatializer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S_V2) {
-            runCatching {
-                val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                val sp = am?.spatializer
-                sp != null && sp.immersiveAudioLevel != android.media.Spatializer.SPATIALIZER_IMMERSIVE_LEVEL_NONE
-            }.getOrDefault(false)
-        } else {
-            false
-        }
-
-        AudioEngineBridge.updateCapabilities(
-            AudioHardwareCapabilities(
-                hasDynamicsProcessing = hasDp,
-                hasNativeEqualizer = hasEq,
-                hasBassBoost = hasBass,
-                hasVirtualizer = hasVirt,
-                hasLoudnessEnhancer = hasLoud,
-                hasSpatializer = hasSpatializer,
-                audioSessionId = audioSessionId,
-            ),
-        )
-
-        apply(initialConfig)
     }
 
     fun apply(config: AudioFxConfig) {
+        synchronized(lock) {
+            if (isShutdown) return
+            applyLocked(config)
+        }
+    }
+
+    private fun applyLocked(config: AudioFxConfig) {
         val enabled = config.eqEnabled
         val targetGains10 = config.effectiveTenBandDb()
 
@@ -228,6 +254,19 @@ class AudioEffectsController(context: Context) {
     }
 
     fun release() {
+        synchronized(lock) {
+            releaseLocked()
+        }
+    }
+
+    fun shutdown() {
+        isShutdown = true
+        synchronized(lock) {
+            releaseLocked()
+        }
+    }
+
+    private fun releaseLocked() {
         runCatching { dynamicsProcessing?.release() }
         runCatching { nativeEqualizer?.release() }
         runCatching { bassBoost?.release() }

@@ -61,6 +61,7 @@ import com.example.data.model.SpanishProvince
 import com.example.localization.LocalAppStrings
 import com.example.localization.LocalExtraStrings
 import com.example.ui.components.SettingsAppUpdatesCard
+import com.example.ui.components.SettingsCrashReportsCard
 import com.example.ui.components.SettingsProvinceAndFmCard
 import com.example.viewmodel.RadioUiState
 import java.util.Locale
@@ -86,6 +87,7 @@ fun SettingsScreen(
     onToggleAutoCheckUpdates: (Boolean) -> Unit,
     onSaveUpdateRepoSlug: (String) -> Unit,
     onCheckUpdatesNow: (String) -> Unit,
+    onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
@@ -661,6 +663,12 @@ fun SettingsScreen(
             onToggleAutoCheck = onToggleAutoCheckUpdates,
             onSaveRepoSlug = onSaveUpdateRepoSlug,
             onCheckNow = onCheckUpdatesNow,
+        )
+
+        // Card 8: Local Crash Reporting & GitHub Issue / Chat Forwarding
+        SettingsCrashReportsCard(
+            repoSlug = state.settings.updateRepoSlug,
+            onShowMessage = onShowMessage,
         )
     }
 }
