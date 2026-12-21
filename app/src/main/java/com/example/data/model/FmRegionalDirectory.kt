@@ -216,8 +216,170 @@ object FmRegionalDirectory {
         return 2 * r * asin(sqrt(a))
     }
 
+    private val chainDisplayNames: Map<String, String> = mapOf(
+        "ser" to "Cadena SER",
+        "los40" to "LOS40",
+        "los40_classic" to "LOS40 Classic",
+        "cope" to "COPE",
+        "onda_cero" to "Onda Cero",
+        "rne1" to "Radio Nacional",
+        "rne3" to "Radio 3",
+        "rne5" to "Radio 5",
+        "rne_clasica" to "Radio Clásica",
+        "cadena100" to "Cadena 100",
+        "europa_fm" to "Europa FM",
+        "kiss_fm" to "Kiss FM",
+        "rock_fm" to "Rock FM",
+        "dial" to "Cadena Dial",
+        "radiole" to "Radiolé",
+        "esradio" to "esRadio",
+        "rac1" to "RAC1",
+        "catradio" to "Catalunya Ràdio",
+        "canalfiesta" to "Canal Fiesta",
+        "melodia_fm" to "Melodía FM",
+    )
+
+    private val majorCityAliases: Map<String, List<String>> = mapOf(
+        "madrid" to listOf("madrid"),
+        "barcelona" to listOf("barcelona", "bcn"),
+        "valencia" to listOf("valencia", "valència"),
+        "sevilla" to listOf("sevilla"),
+        "malaga" to listOf("malaga", "málaga"),
+        "zaragoza" to listOf("zaragoza"),
+        "bilbao" to listOf("bilbao", "bizkaia", "vizcaya"),
+        "murcia" to listOf("murcia"),
+        "palma" to listOf("palma", "mallorca"),
+        "laspalmas" to listOf("las palmas", "gran canaria"),
+        "coruna" to listOf("coruna", "coruña", "a coruña"),
+        "alicante" to listOf("alicante", "alacant"),
+        "valladolid" to listOf("valladolid"),
+        "granada" to listOf("granada"),
+        "santander" to listOf("santander", "cantabria"),
+    )
+
+    fun chainDisplayName(chainId: String?): String? = chainId?.let { chainDisplayNames[it] }
+
+    /**
+     * Finds which FM broadcast chain operates on the given frequency inside the active zone.
+     */
+    fun findChainByFrequency(
+        frequencyMhz: Float,
+        zone: FmZone,
+        toleranceMhz: Float = 0.25f,
+    ): Pair<String, Float>? {
+        var bestChain: String? = null
+        var bestFreq: Float? = null
+        var bestDiff = Float.MAX_VALUE
+        for ((chainId, zoneMap) in chainFrequencies) {
+            val f = zoneMap[zone.id] ?: continue
+            val diff = kotlin.math.abs(f - frequencyMhz)
+            if (diff <= toleranceMhz && diff < bestDiff) {
+                bestDiff = diff
+                bestChain = chainId
+                bestFreq = f
+            }
+        }
+        return if (bestChain != null && bestFreq != null) bestChain to bestFreq else null
+    }
+
+    /**
+     * Scores how well a station matches the user's active local zone/province.
+     * Positive = local/regional match, negative = explicitly belongs to a different city (e.g. Madrid when in Barcelona).
+     */
+    fun localPriorityScore(
+        station: RadioStation,
+        zone: FmZone,
+        province: SpanishProvince? = null,
+    ): Int {
+        val normName = SpanishProvincesDirectory.normalize(station.name)
+        val normState = SpanishProvincesDirectory.normalize(station.state)
+        val normTags = SpanishProvincesDirectory.normalize(station.tags)
+        val combined = "$normName $normState $normTags"
+
+        var score = 0
+
+        // Exact province match (strongest, e.g. Girona when in Girona)
+        if (province != null) {
+            val provinceTerms = (listOf(province.name) + province.searchTerms)
+                .map { SpanishProvincesDirectory.normalize(it) }
+                .filter { it.length >= 3 }
+            if (provinceTerms.any { normName.contains(it) }) {
+                score += 1200
+            } else if (provinceTerms.any { normState.contains(it) || normTags.contains(it) }) {
+                score += 900
+            }
+
+            val communityTerms = (listOf(province.community) + province.stateAliases)
+                .map { SpanishProvincesDirectory.normalize(it) }
+                .filter { it.length >= 4 }
+            if (communityTerms.any { combined.contains(it) }) {
+                score += 450
+            }
+        }
+
+        // Active zone match (e.g. Barcelona)
+        val zoneTerms = (majorCityAliases[zone.id] ?: listOf(zone.displayName))
+            .map { SpanishProvincesDirectory.normalize(it) }
+        val zoneProvNorm = SpanishProvincesDirectory.normalize(zone.province)
+        if (zoneTerms.any { normName.contains(it) }) {
+            score += 1000
+        } else if (zoneTerms.any { normState.contains(it) || normTags.contains(it) }) {
+            score += 750
+        } else if (zoneProvNorm.length >= 4 && combined.contains(zoneProvNorm)) {
+            score += 350
+        }
+
+        // Special regional boosts for Catalonia/Basque/Galicia naming conventions
+        if (zone.id == "barcelona" || province?.community?.contains("Catalu", ignoreCase = true) == true) {
+            if (combined.contains("catalunya") || combined.contains("cataluna")) {
+                score += 400
+            }
+        }
+
+        // Penalize explicit mentions of a DIFFERENT city (e.g., "Cadena SER Madrid" while in Barcelona)
+        if (score == 0) {
+            for ((otherId, aliases) in majorCityAliases) {
+                if (otherId == zone.id) continue
+                val isUsersProvince = province != null && aliases.any {
+                    SpanishProvincesDirectory.normalize(province.name).contains(SpanishProvincesDirectory.normalize(it))
+                }
+                if (isUsersProvince) continue
+                if (aliases.any { normName.contains(SpanishProvincesDirectory.normalize(it)) }) {
+                    score -= 600
+                    break
+                }
+            }
+        }
+
+        // Slight penalty for generic national-only feed if we might have a local one
+        if (score == 0 && (normName.contains("nacional") || normState == "madrid" && zone.id != "madrid")) {
+            score -= 200
+        }
+
+        return score
+    }
+
+    fun detectExplicitZoneFromStation(station: RadioStation): FmZone? {
+        val normName = SpanishProvincesDirectory.normalize(station.name)
+        val normState = SpanishProvincesDirectory.normalize(station.state)
+        for (candidate in zones) {
+            val aliases = majorCityAliases[candidate.id] ?: listOf(candidate.displayName)
+            if (aliases.any { normName.contains(SpanishProvincesDirectory.normalize(it)) }) {
+                return candidate
+            }
+        }
+        for (candidate in zones) {
+            val aliases = majorCityAliases[candidate.id] ?: listOf(candidate.displayName)
+            if (aliases.any { normState.contains(SpanishProvincesDirectory.normalize(it)) }) {
+                return candidate
+            }
+        }
+        return null
+    }
+
     fun enrichForZone(station: RadioStation, zone: FmZone): RadioStation {
-        val (chainId, freq) = resolveFrequency(station.name, station.tags, zone)
+        val explicitZone = detectExplicitZoneFromStation(station) ?: zone
+        val (chainId, freq) = resolveFrequency(station.name, station.tags, explicitZone)
         return station.copy(
             chainId = chainId ?: station.chainId,
             fmFrequencyMhz = freq ?: station.fmFrequencyMhz,

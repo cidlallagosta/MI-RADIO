@@ -29,9 +29,12 @@ import com.example.data.model.SpanishProvince
 import com.example.data.model.StationAudioOverride
 import com.example.data.repository.FavoriteResult
 import com.example.data.repository.RadioRepository
+import com.example.data.remote.AppMoshi
 import com.example.localization.applySystemAppLocale
 import com.example.location.ZoneTracker
 import com.example.location.ZoneTrackingState
+import com.squareup.moshi.Types
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -44,10 +47,21 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 enum class ExploreMode {
     PROVINCES,
     TOP,
+}
+
+sealed class UpdateCheckState {
+    data object Idle : UpdateCheckState()
+    data object Checking : UpdateCheckState()
+    data object MissingRepo : UpdateCheckState()
+    data object UpToDate : UpdateCheckState()
+    data class UpdateAvailable(val latestTag: String, val downloadUrl: String) : UpdateCheckState()
+    data object Error : UpdateCheckState()
 }
 
 data class RadioUiState(
@@ -80,6 +94,7 @@ data class RadioUiState(
     val sleepTimerRemainingSec: Int? = null,
     val dialFrequencyMhz: Float = 93.9f,
     val lastHandoverEvent: AfHandoverEvent? = null,
+    val updateCheckState: UpdateCheckState = UpdateCheckState.Idle,
 ) {
     val favoriteCount: Int get() = favorites.size
     val isCurrentFavorite: Boolean
@@ -108,19 +123,40 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     private var searchJob: Job? = null
     private var provinceJob: Job? = null
     private var sleepTimerJob: Job? = null
+    private var dialTuneJob: Job? = null
     private var lastAutoZoneId: String? = null
     private var autoResumeAttempted: Boolean = false
     private var settingsLoadedOnce: Boolean = false
+    private var lastLoadedCountry: String? = null
     private var lastRecordedIcyTitle: String? = null
 
+    private val stationCacheFile by lazy {
+        File(getApplication<Application>().filesDir, "top_stations_cache.json")
+    }
+    private val stationCacheAdapter by lazy {
+        val listType = Types.newParameterizedType(List::class.java, com.example.data.repository.FavoriteBackupItem::class.java)
+        AppMoshi.instance.adapter<List<com.example.data.repository.FavoriteBackupItem>>(listType)
+    }
+
     init {
-        playerController.connect()
-        refreshHardwareReport()
         observeSettingsAndFavorites()
         observePlayback()
         observeZoneTracking()
         observeAudioCapabilities()
-        loadTopStations()
+        // Show cached stations immediately, then refresh live streams & connect audio service off critical path
+        viewModelScope.launch {
+            restoreCachedStationsFast()
+            loadTopStations()
+        }
+        viewModelScope.launch(Dispatchers.Default) {
+            delay(120)
+            withContext(Dispatchers.Main) {
+                playerController.connect()
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            refreshHardwareReport()
+        }
     }
 
     private fun observeAudioCapabilities() {
@@ -141,27 +177,44 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                     ?: _uiState.value.zoneTracking.detectedZone
                     ?: FmRegionalDirectory.defaultZone
 
-                val prevCountry = _uiState.value.settings.countryCodeFilter
                 val currentStation = _uiState.value.currentStation
-                val effectiveFx = resolveEffectiveAudioFx(currentStation?.uuid, settings)
+                val seedCurrent = if (currentStation == null && !settings.lastStationUuid.isNullOrBlank() && !settings.lastStationStreamUrl.isNullOrBlank()) {
+                    RadioStation(
+                        uuid = settings.lastStationUuid,
+                        name = settings.lastStationName.orEmpty().ifBlank { "Mi RADIO" },
+                        streamUrl = settings.lastStationStreamUrl,
+                        countryCode = settings.countryCodeFilter,
+                        fmFrequencyMhz = settings.lastStationFreqMhz?.toFloatOrNull(),
+                    ).let { FmRegionalDirectory.enrichForZone(it, newActiveZone) }
+                } else {
+                    currentStation
+                }
+                val effectiveFx = resolveEffectiveAudioFx(seedCurrent?.uuid, settings)
                 AudioEngineBridge.updateConfig(effectiveFx)
                 _uiState.update { state ->
                     state.copy(
                         settings = settings,
                         activeZone = newActiveZone,
+                        currentStation = seedCurrent,
+                        dialFrequencyMhz = seedCurrent?.fmFrequencyMhz ?: state.dialFrequencyMhz,
                         activeAudioFx = effectiveFx,
                     )
                 }
 
                 if (!settingsLoadedOnce) {
                     settingsLoadedOnce = true
+                    lastLoadedCountry = settings.countryCodeFilter
                     tryAutoResume(settings)
-                }
-
-                if (settings.autoAfFollowEnabled && _uiState.value.zoneTracking.hasLocationPermission) {
-                    zoneTracker.startTracking()
-                }
-                if (prevCountry != settings.countryCodeFilter) {
+                    if (settings.autoAfFollowEnabled && _uiState.value.zoneTracking.hasLocationPermission) {
+                        viewModelScope.launch(Dispatchers.IO) {
+                            zoneTracker.startTracking()
+                        }
+                    }
+                    if (settings.autoCheckUpdatesEnabled && settings.updateRepoSlug.isNotBlank()) {
+                        checkForAppUpdates(settings.updateRepoSlug, silentIfMissing = true)
+                    }
+                } else if (lastLoadedCountry != settings.countryCodeFilter) {
+                    lastLoadedCountry = settings.countryCodeFilter
                     loadTopStations(countryCode = settings.countryCodeFilter)
                 }
             }
@@ -288,8 +341,79 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshHardwareReport() {
-        val report = FmHardwareDetector.inspect(getApplication())
-        _uiState.update { it.copy(hardwareReport = report) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val report = FmHardwareDetector.inspect(getApplication())
+            _uiState.update { it.copy(hardwareReport = report) }
+        }
+    }
+
+    private suspend fun restoreCachedStationsFast() {
+        val zone = _uiState.value.activeZone
+        val cached = withContext(Dispatchers.IO) {
+            runCatching {
+                if (!stationCacheFile.exists()) return@runCatching emptyList()
+                val text = stationCacheFile.readText()
+                stationCacheAdapter.fromJson(text).orEmpty().map { item ->
+                    RadioStation(
+                        uuid = item.uuid,
+                        name = item.name,
+                        streamUrl = item.streamUrl,
+                        faviconUrl = item.faviconUrl,
+                        country = item.country,
+                        countryCode = item.countryCode,
+                        state = item.state,
+                        tags = item.tags,
+                        codec = item.codec,
+                        bitrate = item.bitrate,
+                        votes = item.votes,
+                        homepage = item.homepage,
+                        fmFrequencyMhz = item.fmFrequencyMhz,
+                        chainId = item.chainId,
+                    ).let { FmRegionalDirectory.enrichForZone(it, zone) }
+                }
+            }.getOrDefault(emptyList())
+        }
+        if (cached.isNotEmpty() && _uiState.value.topStations.isEmpty()) {
+            val favMap = _uiState.value.favorites.associate { it.uuid to it.presetSlot }
+            val withFavs = cached.map { it.copy(isFavorite = it.uuid in favMap, presetSlot = favMap[it.uuid]) }
+            _uiState.update { state ->
+                val cur = state.currentStation ?: withFavs.firstOrNull()
+                state.copy(
+                    topStations = withFavs,
+                    currentStation = cur,
+                    dialFrequencyMhz = cur?.fmFrequencyMhz ?: state.dialFrequencyMhz,
+                    isLoadingStations = false,
+                )
+            }
+        }
+    }
+
+    private fun saveCachedStationsAsync(stations: List<RadioStation>) {
+        val snapshot = stations.take(50)
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val items = snapshot.mapIndexed { idx, s ->
+                    com.example.data.repository.FavoriteBackupItem(
+                        uuid = s.uuid,
+                        presetSlot = s.presetSlot ?: (idx + 1),
+                        name = s.name,
+                        streamUrl = s.streamUrl,
+                        faviconUrl = s.faviconUrl,
+                        country = s.country,
+                        countryCode = s.countryCode,
+                        state = s.state,
+                        tags = s.tags,
+                        codec = s.codec,
+                        bitrate = s.bitrate,
+                        votes = s.votes,
+                        homepage = s.homepage,
+                        fmFrequencyMhz = s.fmFrequencyMhz,
+                        chainId = s.chainId,
+                    )
+                }
+                stationCacheFile.writeText(stationCacheAdapter.toJson(items))
+            }
+        }
     }
 
     fun onLocationPermissionResult(granted: Boolean) {
@@ -328,6 +452,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         val current = _uiState.value.currentStation ?: return
         val newFreq = FmRegionalDirectory.frequencyForChain(current.chainId, toZone)
         val updatedCurrent = current.copy(fmFrequencyMhz = newFreq ?: current.fmFrequencyMhz)
+        val province = _uiState.value.zoneTracking.detectedProvince
 
         _uiState.update { state ->
             state.copy(
@@ -348,11 +473,12 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             _messages.tryEmit("AF ${toZone.displayName}: ${updatedCurrent.name} → $formatted")
         }
 
-        // If playback had an error, attempt strongest regional stream match automatically
-        if (_uiState.value.playback.errorMessage != null) {
+        // Proactively resolve the local regional stream for the new zone whenever it's a chain
+        val currentScore = FmRegionalDirectory.localPriorityScore(updatedCurrent, toZone, province)
+        if (_uiState.value.playback.errorMessage != null || (updatedCurrent.chainId != null && currentScore <= 0)) {
             viewModelScope.launch {
-                val match = repository.findStrongestRegionalMatch(updatedCurrent, toZone)
-                if (match != null) {
+                val match = repository.findStrongestRegionalMatch(updatedCurrent, toZone, province)
+                if (match != null && match.uuid != updatedCurrent.uuid) {
                     playStation(match)
                 }
             }
@@ -360,9 +486,24 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun reEnrichStationsForZone(zone: FmZone) {
+        val province = _uiState.value.zoneTracking.detectedProvince
         _uiState.update { state ->
+            val enrichedTop = state.topStations
+                .map { FmRegionalDirectory.enrichForZone(it, zone) }
+                .sortedWith(
+                    compareByDescending<RadioStation> {
+                        val s = FmRegionalDirectory.localPriorityScore(it, zone, province)
+                        when {
+                            s >= 900 -> 3
+                            s >= 300 -> 2
+                            s >= 0 -> 1
+                            else -> 0
+                        }
+                    }.thenByDescending { it.fmFrequencyMhz != null }
+                        .thenByDescending { it.votes }
+                )
             state.copy(
-                topStations = state.topStations.map { FmRegionalDirectory.enrichForZone(it, zone) },
+                topStations = enrichedTop,
                 searchResults = state.searchResults.map { FmRegionalDirectory.enrichForZone(it, zone) },
                 currentStation = state.currentStation?.let { FmRegionalDirectory.enrichForZone(it, zone) },
             )
@@ -371,18 +512,25 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadTopStations(countryCode: String = _uiState.value.settings.countryCodeFilter) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingStations = true, stationLoadError = null) }
+            val showLoading = _uiState.value.topStations.isEmpty()
+            _uiState.update { it.copy(isLoadingStations = showLoading, stationLoadError = null) }
             runCatching {
                 val favMap = _uiState.value.favorites.associate { it.uuid to it.presetSlot }
+                val activeZone = _uiState.value.activeZone
+                val province = _uiState.value.zoneTracking.detectedProvince
                 val fetched = repository.fetchTopStations(
                     countryCode = countryCode,
-                    zone = _uiState.value.activeZone,
+                    zone = activeZone,
+                    province = province,
                     limit = 90,
                 ).map { station ->
                     station.copy(
                         isFavorite = station.uuid in favMap,
                         presetSlot = favMap[station.uuid],
                     )
+                }
+                if (fetched.isNotEmpty() && countryCode == "ES") {
+                    saveCachedStationsAsync(fetched)
                 }
                 val selected = _uiState.value.currentStation ?: run {
                     val lastUuid = _uiState.value.settings.lastStationUuid
@@ -409,7 +557,9 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { state ->
                     state.copy(
                         isLoadingStations = false,
-                        stationLoadError = "No se pudo conectar al directorio de emisoras. Revisa tu conexión y pulsa Reintentar.",
+                        stationLoadError = if (state.topStations.isEmpty()) {
+                            "No se pudo conectar al directorio de emisoras. Revisa tu conexión y pulsa Reintentar."
+                        } else null,
                     )
                 }
             }
@@ -575,6 +725,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                 countryCode = countryFilter,
                 tag = tag,
                 zone = _uiState.value.activeZone,
+                province = _uiState.value.zoneTracking.detectedProvince,
                 limit = 60,
             ).map { station ->
                 station.copy(
@@ -650,16 +801,53 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         val snapped = kotlin.math.round(clamped * 10f) / 10f
         _uiState.update { it.copy(dialFrequencyMhz = snapped) }
         if (autoTune) {
-            val candidates = (getTuningPool() + _uiState.value.topStations)
-                .filter { it.fmFrequencyMhz != null }
-                .distinctBy { it.uuid }
-            val nearest = candidates.minByOrNull {
-                kotlin.math.abs((it.fmFrequencyMhz ?: 0f) - snapped)
+            dialTuneJob?.cancel()
+            dialTuneJob = viewModelScope.launch {
+                delay(180)
+                tuneToExactFrequency(snapped, showNotFoundToast = false)
             }
-            if (nearest != null && kotlin.math.abs((nearest.fmFrequencyMhz ?: 0f) - snapped) <= 0.6f) {
-                if (nearest.uuid != _uiState.value.currentStation?.uuid) {
-                    playStation(nearest)
+        }
+    }
+
+    /**
+     * Tunes immediately to an exact FM frequency typed by the user or stepped with -/+.
+     * Always prioritizes the local/provincial emission for the active zone over Madrid.
+     */
+    fun tuneToExactFrequency(freqMhz: Float, showNotFoundToast: Boolean = true) {
+        val clamped = freqMhz.coerceIn(87.5f, 108.0f)
+        val snapped = kotlin.math.round(clamped * 10f) / 10f
+        _uiState.update { it.copy(dialFrequencyMhz = snapped) }
+
+        val zone = _uiState.value.activeZone
+        val province = _uiState.value.zoneTracking.detectedProvince
+        val candidates = (
+            _uiState.value.provinceLocalStations +
+                _uiState.value.provinceRegionalStations +
+                getTuningPool() +
+                _uiState.value.topStations
+            ).distinctBy { it.uuid }
+
+        dialTuneJob?.cancel()
+        dialTuneJob = viewModelScope.launch {
+            val match = repository.resolveStationForFrequency(
+                freqMhz = snapped,
+                zone = zone,
+                province = province,
+                candidatePool = candidates,
+            )
+            if (match != null) {
+                if (match.uuid != _uiState.value.currentStation?.uuid || showNotFoundToast) {
+                    playStation(match.copy(fmFrequencyMhz = snapped))
+                    if (showNotFoundToast) {
+                        _messages.tryEmit(
+                            "${String.format(java.util.Locale.US, "%.1f", snapped)} MHz → ${match.name}"
+                        )
+                    }
                 }
+            } else if (showNotFoundToast) {
+                _messages.tryEmit(
+                    "Sin emisora en ${String.format(java.util.Locale.US, "%.1f", snapped)} MHz (${province?.name ?: zone.displayName})"
+                )
             }
         }
     }
@@ -717,6 +905,79 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAutoResumeEnabled(enabled: Boolean) {
         viewModelScope.launch { preferences.setAutoResumeEnabled(enabled) }
+    }
+
+    fun setAutoCheckUpdates(enabled: Boolean) {
+        viewModelScope.launch { preferences.setAutoCheckUpdates(enabled) }
+    }
+
+    fun setUpdateRepoSlug(slug: String) {
+        val cleaned = slug.trim().removePrefix("https://github.com/").trim('/')
+        viewModelScope.launch { preferences.setUpdateRepoSlug(cleaned) }
+    }
+
+    fun checkForAppUpdates(rawSlug: String = _uiState.value.settings.updateRepoSlug, silentIfMissing: Boolean = false) {
+        val slug = rawSlug.trim().removePrefix("https://github.com/").trim('/')
+        if (!slug.matches(Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"))) {
+            if (!silentIfMissing) {
+                _uiState.update { it.copy(updateCheckState = UpdateCheckState.MissingRepo) }
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(updateCheckState = UpdateCheckState.Checking) }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val conn = java.net.URL("https://api.github.com/repos/$slug/releases/latest")
+                        .openConnection() as java.net.HttpURLConnection
+                    conn.connectTimeout = 5000
+                    conn.readTimeout = 5000
+                    conn.setRequestProperty("Accept", "application/vnd.github+json")
+                    conn.setRequestProperty("User-Agent", "MiRADIO/1.0 (Android)")
+                    try {
+                        if (conn.responseCode == 200) {
+                            val body = conn.inputStream.bufferedReader().use { it.readText() }
+                            val tagMatch = Regex("\"tag_name\"\\s*:\\s*\"([^\"]+)\"").find(body)
+                            val urlMatch = Regex("\"html_url\"\\s*:\\s*\"(https://github\\.com/[^\"]+)\"").find(body)
+                            val latestTag = tagMatch?.groupValues?.getOrNull(1).orEmpty()
+                            val downloadUrl = urlMatch?.groupValues?.getOrNull(1)
+                                ?: "https://github.com/$slug/releases"
+                            if (latestTag.isBlank()) {
+                                UpdateCheckState.UpToDate
+                            } else {
+                                val normalizedLatest = latestTag.trimStart('v', 'V')
+                                val currentVer = com.example.BuildConfig.VERSION_NAME.trimStart('v', 'V')
+                                if (normalizedLatest != currentVer && compareVersions(normalizedLatest, currentVer) > 0) {
+                                    UpdateCheckState.UpdateAvailable(latestTag, downloadUrl)
+                                } else {
+                                    UpdateCheckState.UpToDate
+                                }
+                            }
+                        } else if (conn.responseCode == 404) {
+                            // No tagged GitHub Release yet; user downloads APKs from Actions workflow
+                            UpdateCheckState.UpToDate
+                        } else {
+                            UpdateCheckState.Error
+                        }
+                    } finally {
+                        conn.disconnect()
+                    }
+                }.getOrElse { UpdateCheckState.Error }
+            }
+            _uiState.update { it.copy(updateCheckState = result) }
+        }
+    }
+
+    private fun compareVersions(a: String, b: String): Int {
+        val partsA = a.split('.').map { it.filter(Char::isDigit).toIntOrNull() ?: 0 }
+        val partsB = b.split('.').map { it.filter(Char::isDigit).toIntOrNull() ?: 0 }
+        val maxLen = maxOf(partsA.size, partsB.size)
+        for (i in 0 until maxLen) {
+            val va = partsA.getOrElse(i) { 0 }
+            val vb = partsB.getOrElse(i) { 0 }
+            if (va != vb) return va.compareTo(vb)
+        }
+        return 0
     }
 
     fun setDarkTheme(enabled: Boolean) {

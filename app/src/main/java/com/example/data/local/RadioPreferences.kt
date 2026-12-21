@@ -15,9 +15,8 @@ import com.example.data.model.RecentStationEntry
 import com.example.data.model.SavedEqProfile
 import com.example.data.model.ScreenOrientationMode
 import com.example.data.model.StationAudioOverride
-import com.squareup.moshi.Moshi
+import com.example.data.remote.AppMoshi
 import com.squareup.moshi.Types
-import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -42,15 +41,13 @@ data class RadioUserSettings(
     val stationAudioOverrides: Map<String, StationAudioOverride> = emptyMap(),
     val recentSongs: List<RecentSongEntry> = emptyList(),
     val recentStations: List<RecentStationEntry> = emptyList(),
+    val autoCheckUpdatesEnabled: Boolean = false,
+    val updateRepoSlug: String = "",
 )
 
 class RadioPreferences(private val context: Context) {
 
-    private val moshi: Moshi by lazy {
-        Moshi.Builder()
-            .addLast(KotlinJsonAdapterFactory())
-            .build()
-    }
+    private val moshi get() = AppMoshi.instance
 
     private val audioFxAdapter by lazy { moshi.adapter(AudioFxConfig::class.java) }
     private val savedProfilesAdapter by lazy {
@@ -93,6 +90,8 @@ class RadioPreferences(private val context: Context) {
         val STATION_AUDIO_OVERRIDES_JSON = stringPreferencesKey("station_audio_overrides_json")
         val RECENT_SONGS_JSON = stringPreferencesKey("recent_songs_json")
         val RECENT_STATIONS_JSON = stringPreferencesKey("recent_stations_json")
+        val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+        val UPDATE_REPO_SLUG = stringPreferencesKey("update_repo_slug")
     }
 
     val settingsFlow: Flow<RadioUserSettings> = context.radioDataStore.data.map { prefs ->
@@ -143,6 +142,8 @@ class RadioPreferences(private val context: Context) {
             stationAudioOverrides = overrides,
             recentSongs = recentSongs,
             recentStations = recentStations,
+            autoCheckUpdatesEnabled = prefs[Keys.AUTO_CHECK_UPDATES] ?: false,
+            updateRepoSlug = prefs[Keys.UPDATE_REPO_SLUG].orEmpty(),
         )
     }
 
@@ -208,6 +209,14 @@ class RadioPreferences(private val context: Context) {
     suspend fun setRecentStations(stations: List<RecentStationEntry>) {
         val json = runCatching { recentStationsAdapter.toJson(stations) }.getOrNull() ?: return
         context.radioDataStore.edit { it[Keys.RECENT_STATIONS_JSON] = json }
+    }
+
+    suspend fun setAutoCheckUpdates(enabled: Boolean) {
+        context.radioDataStore.edit { it[Keys.AUTO_CHECK_UPDATES] = enabled }
+    }
+
+    suspend fun setUpdateRepoSlug(slug: String) {
+        context.radioDataStore.edit { it[Keys.UPDATE_REPO_SLUG] = slug.trim() }
     }
 
     suspend fun saveLastStation(uuid: String, name: String, streamUrl: String, freqMhz: Float?) {

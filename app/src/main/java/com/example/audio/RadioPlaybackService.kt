@@ -47,10 +47,10 @@ class RadioPlaybackService : MediaSessionService() {
         dspProcessor.updateConfig(AudioEngineBridge.config.value)
 
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("OndaLibreRadio/1.0 (Android; Media3)")
+            .setUserAgent("MiRADIO/1.0 (Android; Media3)")
             .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(10_000)
-            .setReadTimeoutMs(12_000)
+            .setConnectTimeoutMs(7_000)
+            .setReadTimeoutMs(10_000)
 
         val mediaSourceFactory = DefaultMediaSourceFactory(this)
             .setDataSourceFactory(httpDataSourceFactory)
@@ -83,15 +83,29 @@ class RadioPlaybackService : MediaSessionService() {
 
         player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                effectsController?.attach(audioSessionId, AudioEngineBridge.config.value)
+                if (audioSessionId > 0) {
+                    serviceScope.launch(Dispatchers.Default) {
+                        effectsController?.attach(audioSessionId, AudioEngineBridge.config.value)
+                    }
+                }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying && player.audioSessionId > 0) {
+                    serviceScope.launch(Dispatchers.Default) {
+                        effectsController?.attach(player.audioSessionId, AudioEngineBridge.config.value)
+                    }
+                }
             }
         })
-        effectsController?.attach(player.audioSessionId, AudioEngineBridge.config.value)
 
-        serviceScope.launch {
+        serviceScope.launch(Dispatchers.Default) {
             AudioEngineBridge.config.collect { fxConfig ->
                 dspProcessor.updateConfig(fxConfig)
-                effectsController?.attach(player.audioSessionId, fxConfig)
+                val sessionId = player.audioSessionId
+                if (sessionId > 0) {
+                    effectsController?.attach(sessionId, fxConfig)
+                }
             }
         }
 

@@ -54,9 +54,14 @@ import com.example.data.model.AppLanguage
 import com.example.data.model.AudioChannelMode
 import com.example.data.model.AutoEqProfile
 import com.example.data.model.EqBandMode
+import com.example.data.model.FmZone
+import com.example.data.model.PlaybackSourceMode
 import com.example.data.model.ScreenOrientationMode
+import com.example.data.model.SpanishProvince
 import com.example.localization.LocalAppStrings
 import com.example.localization.LocalExtraStrings
+import com.example.ui.components.SettingsAppUpdatesCard
+import com.example.ui.components.SettingsProvinceAndFmCard
 import com.example.viewmodel.RadioUiState
 import java.util.Locale
 
@@ -71,6 +76,16 @@ fun SettingsScreen(
     onSetCarMode: (Boolean) -> Unit,
     onSetDarkTheme: (Boolean) -> Unit,
     onSetAutoResume: (Boolean) -> Unit,
+    onSetAutoAfFollow: (Boolean) -> Unit,
+    onSelectManualZone: (FmZone?) -> Unit,
+    onPinProvince: (SpanishProvince) -> Unit,
+    onLocationPermissionResult: (Boolean) -> Unit,
+    onSetSourceMode: (PlaybackSourceMode) -> Unit,
+    onRefreshHardware: () -> Unit,
+    onOpenAntennaInfo: () -> Unit,
+    onToggleAutoCheckUpdates: (Boolean) -> Unit,
+    onSaveUpdateRepoSlug: (String) -> Unit,
+    onCheckUpdatesNow: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
@@ -625,6 +640,28 @@ fun SettingsScreen(
                 }
             }
         }
+
+        // Card 6: Unified Provinces (52), GPS AF & FM Hardware Diagnostics
+        SettingsProvinceAndFmCard(
+            state = state,
+            onSetAutoAfFollow = onSetAutoAfFollow,
+            onSelectManualZone = onSelectManualZone,
+            onPinProvince = onPinProvince,
+            onLocationPermissionResult = onLocationPermissionResult,
+            onSetSourceMode = onSetSourceMode,
+            onRefreshHardware = onRefreshHardware,
+            onOpenAntennaInfo = onOpenAntennaInfo,
+        )
+
+        // Card 7: App Updates (toggle + GitHub Releases / Actions APK download)
+        SettingsAppUpdatesCard(
+            autoCheckEnabled = state.settings.autoCheckUpdatesEnabled,
+            repoSlug = state.settings.updateRepoSlug,
+            updateState = state.updateCheckState,
+            onToggleAutoCheck = onToggleAutoCheckUpdates,
+            onSaveRepoSlug = onSaveUpdateRepoSlug,
+            onCheckNow = onCheckUpdatesNow,
+        )
     }
 }
 

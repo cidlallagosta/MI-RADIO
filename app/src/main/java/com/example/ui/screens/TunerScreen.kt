@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GpsFixed
@@ -87,10 +88,10 @@ import com.example.data.model.RadioStation
 import com.example.data.model.ScreenOrientationMode
 import com.example.localization.LocalAppStrings
 import com.example.localization.LocalExtraStrings
+import com.example.ui.components.CarRadioDeck
 import com.example.ui.components.EqualizerBars
 import com.example.ui.components.FmFrequencyDial
 import com.example.ui.components.StationArtwork
-import com.example.ui.components.VolumeMuteBar
 import com.example.ui.components.formatCountdownMmSs
 import com.example.viewmodel.RadioUiState
 import java.util.Locale
@@ -104,6 +105,10 @@ fun TunerScreen(
     onNext: () -> Unit,
     onToggleFavorite: (RadioStation) -> Unit,
     onDialChange: (Float, Boolean) -> Unit,
+    onExactFrequencySubmit: (Float) -> Unit,
+    onSaveCurrentToSlot: (Int) -> Unit,
+    onOpenCarMode: () -> Unit,
+    onExitCarMode: () -> Unit,
     onPlayStation: (RadioStation) -> Unit,
     onRetryLoad: () -> Unit,
     onOpenAntennaInfo: () -> Unit,
@@ -124,6 +129,28 @@ fun TunerScreen(
     val carMode = state.settings.carModeLargeUi
     val current = state.currentStation
     var showOrientationMenu by remember { mutableStateOf(false) }
+
+    if (carMode) {
+        CarRadioDeck(
+            state = state,
+            onTogglePlayPause = onTogglePlayPause,
+            onPreviousStation = onPrevious,
+            onNextStation = onNext,
+            onDialChange = onDialChange,
+            onExactFrequencySubmit = onExactFrequencySubmit,
+            onPlayStation = onPlayStation,
+            onSaveCurrentToSlot = onSaveCurrentToSlot,
+            onOpenSearch = onOpenSearch,
+            onOpenZoneSettings = onOpenCarSettings,
+            onOpenEqualizer = onOpenEqualizer,
+            onOpenSettings = onOpenSettings,
+            onCycleOrientation = { onSetScreenOrientation(state.settings.screenOrientation.next()) },
+            onExitCarMode = onExitCarMode,
+            modifier = modifier,
+        )
+        return
+    }
+
     val dialMarkers = (state.favorites + state.topStations)
         .mapNotNull { it.fmFrequencyMhz }
         .distinct()
@@ -272,11 +299,29 @@ fun TunerScreen(
                             }
                         }
 
+                        // Prominent Modo Coche button (cool secondary/cyan color)
+                        FilledTonalIconButton(
+                            onClick = onOpenCarMode,
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.secondary,
+                            ),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("tuner_car_mode_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DirectionsCar,
+                                contentDescription = extra.carModeButtonDesc,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+
                         FilledTonalIconButton(
                             onClick = onOpenSearch,
                             colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.primary,
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
                             ),
                             modifier = Modifier
                                 .size(48.dp)
@@ -289,11 +334,12 @@ fun TunerScreen(
                             )
                         }
 
+                        // Unified Settings + Provinces/Car/FM gear button (distinct warm primary color)
                         FilledTonalIconButton(
                             onClick = onOpenSettings,
                             colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.primary,
                             ),
                             modifier = Modifier
                                 .size(48.dp)
@@ -784,11 +830,12 @@ fun TunerScreen(
                 }
             }
 
-            // Interactive FM Frequency Dial
+            // Interactive FM Frequency Dial (with direct click-to-type frequency & -/+ buttons)
             FmFrequencyDial(
                 frequencyMhz = state.dialFrequencyMhz,
                 stationMarkers = dialMarkers,
                 onFrequencyChange = onDialChange,
+                onExactFrequencySubmit = onExactFrequencySubmit,
             )
 
             // Large Automotive-Grade Transport Controls
@@ -900,9 +947,6 @@ fun TunerScreen(
                     )
                 }
             }
-
-            // Quick Volume & Mute bar (real AudioManager STREAM_MUSIC)
-            VolumeMuteBar()
 
             // Quick Preset Buttons Strip (like a car head-unit memory row)
             if (quickPicks.isNotEmpty()) {

@@ -207,14 +207,36 @@ class RadioRepository(
     suspend fun fetchTopStations(
         countryCode: String = "ES",
         zone: FmZone = FmRegionalDirectory.defaultZone,
+        province: SpanishProvince? = null,
         limit: Int = 80,
-    ): List<RadioStation> {
-        val dtos = apiClient.searchWithFallback(
-            countryCode = countryCode.ifBlank { null },
-            limit = limit,
-        )
-        return deduplicateAndSort(
-            dtos.mapNotNull { it.toDomain(zone) }
+    ): List<RadioStation> = coroutineScope {
+        val topDeferred = async {
+            apiClient.searchWithFallback(
+                countryCode = countryCode.ifBlank { null },
+                limit = limit,
+            )
+        }
+        val localDeferred = if (countryCode.equals("ES", ignoreCase = true) && zone.id != "madrid") {
+            val localName = province?.searchTerms?.firstOrNull() ?: zone.displayName
+            async {
+                runCatching {
+                    apiClient.searchWithFallback(
+                        name = localName,
+                        countryCode = "ES",
+                        limit = 30,
+                    )
+                }.getOrDefault(emptyList())
+            }
+        } else {
+            null
+        }
+
+        val topDtos = topDeferred.await()
+        val localDtos = localDeferred?.await().orEmpty()
+        deduplicateAndSort(
+            stations = (localDtos + topDtos).mapNotNull { it.toDomain(zone) },
+            zone = zone,
+            province = province,
         )
     }
 
@@ -223,6 +245,7 @@ class RadioRepository(
         countryCode: String? = null,
         tag: String? = null,
         zone: FmZone = FmRegionalDirectory.defaultZone,
+        province: SpanishProvince? = null,
         limit: Int = 60,
     ): List<RadioStation> {
         val dtos = apiClient.searchWithFallback(
@@ -232,7 +255,9 @@ class RadioRepository(
             limit = limit,
         )
         return deduplicateAndSort(
-            dtos.mapNotNull { it.toDomain(zone) }
+            stations = dtos.mapNotNull { it.toDomain(zone) },
+            zone = zone,
+            province = province,
         )
     }
 
@@ -290,7 +315,7 @@ class RadioRepository(
             throw IllegalStateException("No se pudo conectar al directorio de emisoras.")
         }
 
-        val allCombined = deduplicateAndSort(byNameStations + byStateStations)
+        val allCombined = deduplicateAndSort(byNameStations + byStateStations, zone, province)
 
         val localMatches = allCombined.filter { station ->
             val normName = SpanishProvincesDirectory.normalize(station.name)
@@ -311,7 +336,7 @@ class RadioRepository(
         }
 
         val usedUrls = localUrls + stateExtras.map { it.streamUrl.lowercase() }.toSet()
-        val nationalChains = deduplicateAndSort(nationalFallback).filter { station ->
+        val nationalChains = deduplicateAndSort(nationalFallback, zone, province).filter { station ->
             station.streamUrl.lowercase() !in usedUrls
         }.take(24)
 
@@ -326,54 +351,173 @@ class RadioRepository(
 
     /**
      * Searches for the strongest active regional stream matching a station chain when
-     * driving into a new province/zone (AF-style handover).
+     * driving into a new province/zone or tuning a local FM frequency (AF-style handover).
+     * Strictly prioritizes broadcasts matching the user's zone/province over Madrid/national.
      */
     suspend fun findStrongestRegionalMatch(
         station: RadioStation,
         newZone: FmZone,
+        province: SpanishProvince? = null,
     ): RadioStation? {
-        val queryName = station.chainId?.let { chain ->
-            when (chain) {
-                "ser" -> "Cadena SER"
-                "los40" -> "LOS40"
-                "los40_classic" -> "LOS40 Classic"
-                "cope" -> "COPE"
-                "onda_cero" -> "Onda Cero"
-                "rne1" -> "Radio Nacional"
-                "rne3" -> "Radio 3"
-                "rne5" -> "Radio 5"
-                "rne_clasica" -> "Radio Clásica"
-                "cadena100" -> "Cadena 100"
-                "europa_fm" -> "Europa FM"
-                "kiss_fm" -> "Kiss FM"
-                "rock_fm" -> "Rock FM"
-                "dial" -> "Cadena Dial"
-                "radiole" -> "Radiolé"
-                "esradio" -> "esRadio"
-                else -> station.name
-            }
-        } ?: station.name
-
-        return runCatching {
-            val zoneMatches = apiClient.searchWithFallback(
-                name = "$queryName ${newZone.displayName}",
-                countryCode = station.countryCode,
-                limit = 10,
-            ).mapNotNull { it.toDomain(newZone) }
-
-            val best = zoneMatches
-                .filter { it.streamUrl.isNotBlank() }
-                .maxByOrNull { it.bitrate + (it.votes / 5) }
-
-            best?.copy(
-                fmFrequencyMhz = FmRegionalDirectory.frequencyForChain(station.chainId, newZone)
-                    ?: best.fmFrequencyMhz,
-                chainId = station.chainId ?: best.chainId,
-            )
-        }.getOrNull()
+        return findLocalChainBroadcast(
+            chainId = station.chainId,
+            fallbackName = station.name,
+            countryCode = station.countryCode,
+            zone = newZone,
+            province = province,
+        )
     }
 
-    private fun deduplicateAndSort(stations: List<RadioStation>): List<RadioStation> {
+    suspend fun findLocalChainBroadcast(
+        chainId: String?,
+        fallbackName: String,
+        countryCode: String = "ES",
+        zone: FmZone,
+        province: SpanishProvince? = null,
+    ): RadioStation? = coroutineScope {
+        val baseQuery = FmRegionalDirectory.chainDisplayName(chainId) ?: fallbackName
+        val shortChainToken = when (chainId) {
+            "ser" -> "SER"
+            "cope" -> "COPE"
+            "onda_cero" -> "Onda Cero"
+            "los40" -> "LOS40"
+            "dial" -> "Dial"
+            else -> baseQuery
+        }
+
+        val locationCandidates = buildList {
+            if (province != null) add(province.name)
+            if (zone.displayName.lowercase() != province?.name?.lowercase()) {
+                add(zone.displayName)
+            }
+        }
+
+        val primaryQuery = locationCandidates.firstOrNull()?.let { "$shortChainToken $it" } ?: baseQuery
+        val zoneQuery = if (locationCandidates.size > 1) "$shortChainToken ${locationCandidates[1]}" else null
+
+        val primaryDeferred = async {
+            runCatching {
+                apiClient.searchWithFallback(
+                    name = primaryQuery,
+                    countryCode = countryCode,
+                    limit = 20,
+                )
+            }.getOrDefault(emptyList())
+        }
+        val secondaryDeferred = if (zoneQuery != null) {
+            async {
+                runCatching {
+                    apiClient.searchWithFallback(
+                        name = zoneQuery,
+                        countryCode = countryCode,
+                        limit = 16,
+                    )
+                }.getOrDefault(emptyList())
+            }
+        } else null
+
+        val raw = (primaryDeferred.await() + secondaryDeferred?.await().orEmpty())
+            .mapNotNull { it.toDomain(zone) }
+            .filter { it.streamUrl.isNotBlank() }
+
+        val chainFiltered = if (chainId != null) {
+            val exactChain = raw.filter { it.chainId == chainId }
+            if (exactChain.isNotEmpty()) exactChain else raw
+        } else {
+            raw
+        }
+
+        val results = if (chainFiltered.isNotEmpty()) {
+            chainFiltered
+        } else {
+            // Fallback search by generic chain name within the user's autonomous community state
+            val stateHint = province?.stateAliases?.firstOrNull() ?: zone.province
+            runCatching {
+                apiClient.searchWithFallback(
+                    name = shortChainToken,
+                    countryCode = countryCode,
+                    state = stateHint,
+                    limit = 20,
+                ).mapNotNull { it.toDomain(zone) }
+                    .filter { it.streamUrl.isNotBlank() && (chainId == null || it.chainId == chainId) }
+            }.getOrDefault(emptyList())
+        }
+
+        val best = results.maxByOrNull { candidate ->
+            val localScore = FmRegionalDirectory.localPriorityScore(candidate, zone, province)
+            localScore * 10 + candidate.bitrate + (candidate.votes / 10)
+        } ?: return@coroutineScope null
+
+        best.copy(
+            fmFrequencyMhz = FmRegionalDirectory.frequencyForChain(chainId ?: best.chainId, zone)
+                ?: best.fmFrequencyMhz,
+            chainId = chainId ?: best.chainId,
+        )
+    }
+
+    /**
+     * Resolves the best local station for an exact FM frequency in the active zone.
+     * Example: typing 96.9 in Barcelona resolves Cadena SER Barcelona instead of Madrid.
+     */
+    suspend fun resolveStationForFrequency(
+        freqMhz: Float,
+        zone: FmZone,
+        province: SpanishProvince?,
+        candidatePool: List<RadioStation>,
+    ): RadioStation? {
+        val matchedChain = FmRegionalDirectory.findChainByFrequency(freqMhz, zone, toleranceMhz = 0.25f)
+        if (matchedChain != null) {
+            val (chainId, exactFreq) = matchedChain
+            val localCandidates = candidatePool
+                .filter { it.chainId == chainId }
+                .sortedWith(
+                    compareByDescending<RadioStation> {
+                        FmRegionalDirectory.localPriorityScore(it, zone, province)
+                    }.thenByDescending { it.bitrate }
+                        .thenByDescending { it.votes }
+                )
+
+            val bestLocalInMemory = localCandidates.firstOrNull {
+                FmRegionalDirectory.localPriorityScore(it, zone, province) > 0
+            }
+            if (bestLocalInMemory != null) {
+                return bestLocalInMemory.copy(fmFrequencyMhz = exactFreq)
+            }
+
+            // Query RadioBrowser for the genuine local/provincial stream (e.g. SER Radio Barcelona)
+            val remoteLocal = findLocalChainBroadcast(
+                chainId = chainId,
+                fallbackName = FmRegionalDirectory.chainDisplayName(chainId) ?: chainId,
+                countryCode = "ES",
+                zone = zone,
+                province = province,
+            )
+            if (remoteLocal != null) {
+                return remoteLocal.copy(fmFrequencyMhz = exactFreq)
+            }
+
+            localCandidates.firstOrNull()?.let { return it.copy(fmFrequencyMhz = exactFreq) }
+        }
+
+        // General dial proximity fallback preferring local stations first
+        return candidatePool
+            .filter { it.fmFrequencyMhz != null }
+            .filter { kotlin.math.abs((it.fmFrequencyMhz ?: 0f) - freqMhz) <= 0.6f }
+            .minWithOrNull(
+                compareBy<RadioStation> {
+                    val diffBucket = (kotlin.math.abs((it.fmFrequencyMhz ?: 0f) - freqMhz) * 10f).toInt()
+                    diffBucket
+                }.thenByDescending {
+                    FmRegionalDirectory.localPriorityScore(it, zone, province)
+                }.thenByDescending { it.votes }
+            )
+    }
+
+    private fun deduplicateAndSort(
+        stations: List<RadioStation>,
+        zone: FmZone = FmRegionalDirectory.defaultZone,
+        province: SpanishProvince? = null,
+    ): List<RadioStation> {
         val seenUrls = mutableSetOf<String>()
         return stations
             .filter { station ->
@@ -381,7 +525,15 @@ class RadioRepository(
                 seenUrls.add(key)
             }
             .sortedWith(
-                compareByDescending<RadioStation> { it.fmFrequencyMhz != null }
+                compareByDescending<RadioStation> {
+                    val score = FmRegionalDirectory.localPriorityScore(it, zone, province)
+                    when {
+                        score >= 900 -> 3
+                        score >= 300 -> 2
+                        score >= 0 -> 1
+                        else -> 0
+                    }
+                }.thenByDescending { it.fmFrequencyMhz != null }
                     .thenByDescending { it.votes }
                     .thenByDescending { it.bitrate }
             )

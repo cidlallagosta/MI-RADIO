@@ -65,7 +65,6 @@ import com.example.ui.components.ListeningHistorySheet
 import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.SleepTimerSheet
 import com.example.ui.navigation.AppDestination
-import com.example.ui.screens.CarAndFmScreen
 import com.example.ui.screens.EqualizerScreen
 import com.example.ui.screens.ExploreScreen
 import com.example.ui.screens.FavoritesScreen
@@ -155,6 +154,11 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
     androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
 
+        val isFullCarDeck = currentDestination == AppDestination.TUNER &&
+            state.settings.carModeLargeUi &&
+            !showSettings &&
+            !showEqualizer
+
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = MaterialTheme.colorScheme.background,
@@ -166,7 +170,7 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
                 )
             },
             bottomBar = {
-                if (!useRail && !showSettings && !showEqualizer) {
+                if (!useRail && !showSettings && !showEqualizer && !isFullCarDeck) {
                     Column(
                         modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars),
                     ) {
@@ -200,7 +204,6 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
                                     AppDestination.TUNER -> appStrings.navTuner
                                     AppDestination.FAVORITES -> appStrings.navFavorites
                                     AppDestination.EXPLORE -> appStrings.navExplore
-                                    AppDestination.CAR_AND_FM -> appStrings.navCarFm
                                 }
                                 NavigationBarItem(
                                     selected = selected,
@@ -250,7 +253,7 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
                     .fillMaxSize()
                     .padding(innerPadding),
             ) {
-                if (useRail && !showSettings && !showEqualizer) {
+                if (useRail && !showSettings && !showEqualizer && !isFullCarDeck) {
                     NavigationRail(
                         containerColor = MaterialTheme.colorScheme.surface,
                     ) {
@@ -260,7 +263,6 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
                                 AppDestination.TUNER -> appStrings.navTuner
                                 AppDestination.FAVORITES -> appStrings.navFavorites
                                 AppDestination.EXPLORE -> appStrings.navExplore
-                                AppDestination.CAR_AND_FM -> appStrings.navCarFm
                             }
                             NavigationRailItem(
                                 selected = selected,
@@ -293,13 +295,25 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
                                 onDialChange = { freq, autoTune ->
                                     viewModel.onDialFrequencyChanged(freq, autoTune)
                                 },
+                                onExactFrequencySubmit = { freq ->
+                                    viewModel.tuneToExactFrequency(freq, showNotFoundToast = true)
+                                },
+                                onSaveCurrentToSlot = { slot ->
+                                    viewModel.saveCurrentToSlot(slot)
+                                },
+                                onOpenCarMode = {
+                                    viewModel.setCarModeLargeUi(true)
+                                },
+                                onExitCarMode = {
+                                    viewModel.setCarModeLargeUi(false)
+                                },
                                 onPlayStation = playStationWithNotifCheck,
                                 onRetryLoad = { viewModel.loadTopStations() },
                                 onOpenAntennaInfo = {
                                     viewModel.refreshHardwareReport()
                                     showAntennaSheet = true
                                 },
-                                onOpenCarSettings = { currentDestination = AppDestination.CAR_AND_FM },
+                                onOpenCarSettings = { showSettings = true },
                                 onOpenExplore = { currentDestination = AppDestination.EXPLORE },
                                 onOpenSearch = {
                                     viewModel.openSearch()
@@ -354,26 +368,10 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
                                 onToggleFavorite = { viewModel.toggleFavorite(it) },
                                 onRetryLoad = { viewModel.loadTopStations() },
                             )
-
-                            AppDestination.CAR_AND_FM -> CarAndFmScreen(
-                                state = state,
-                                onSetAutoAfFollow = { viewModel.setAutoAfFollow(it) },
-                                onSetCarMode = { viewModel.setCarModeLargeUi(it) },
-                                onSetDarkTheme = { viewModel.setDarkTheme(it) },
-                                onSetSourceMode = { viewModel.setSourceMode(it) },
-                                onSelectManualZone = { viewModel.selectManualZone(it) },
-                                onLocationPermissionResult = { viewModel.onLocationPermissionResult(it) },
-                                onRefreshHardware = { viewModel.refreshHardwareReport() },
-                                onOpenAntennaInfo = {
-                                    viewModel.refreshHardwareReport()
-                                    showAntennaSheet = true
-                                },
-                                onOpenSettings = { showSettings = true },
-                            )
                         }
                     }
 
-                    // Overlay SettingsScreen (gear icon)
+                    // Overlay SettingsScreen (unified gear: audio, language, orientation, 52 provinces, GPS/AF, updates)
                     androidx.compose.animation.AnimatedVisibility(
                         visible = showSettings && !showEqualizer,
                         enter = fadeIn() + slideInVertically { it / 8 },
@@ -389,6 +387,19 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
                             onSetCarMode = { viewModel.setCarModeLargeUi(it) },
                             onSetDarkTheme = { viewModel.setDarkTheme(it) },
                             onSetAutoResume = { viewModel.setAutoResumeEnabled(it) },
+                            onSetAutoAfFollow = { viewModel.setAutoAfFollow(it) },
+                            onSelectManualZone = { viewModel.selectManualZone(it) },
+                            onPinProvince = { viewModel.pinProvinceAsZone(it) },
+                            onLocationPermissionResult = { viewModel.onLocationPermissionResult(it) },
+                            onSetSourceMode = { viewModel.setSourceMode(it) },
+                            onRefreshHardware = { viewModel.refreshHardwareReport() },
+                            onOpenAntennaInfo = {
+                                viewModel.refreshHardwareReport()
+                                showAntennaSheet = true
+                            },
+                            onToggleAutoCheckUpdates = { viewModel.setAutoCheckUpdates(it) },
+                            onSaveUpdateRepoSlug = { viewModel.setUpdateRepoSlug(it) },
+                            onCheckUpdatesNow = { viewModel.checkForAppUpdates(it) },
                         )
                     }
 
