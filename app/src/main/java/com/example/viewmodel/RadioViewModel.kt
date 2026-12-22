@@ -208,10 +208,8 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                     lastLoadedCountry = settings.countryCodeFilter
                     if (!com.example.diagnostics.CrashReportManager.isSafeModeActive()) {
                         tryAutoResume(settings)
-                        if (settings.autoAfFollowEnabled && _uiState.value.zoneTracking.hasLocationPermission) {
-                            viewModelScope.launch(Dispatchers.IO) {
-                                zoneTracker.startTracking()
-                            }
+                        if (settings.autoAfFollowEnabled && zoneTracker.checkPermission()) {
+                            zoneTracker.startTracking(forceImmediateSync = true)
                         }
                         if (settings.autoCheckUpdatesEnabled && settings.updateRepoSlug.isNotBlank()) {
                             checkForAppUpdates(settings.updateRepoSlug, silentIfMissing = true)
@@ -338,6 +336,9 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                         handleZoneHandover(prevZone, tracking.detectedZone)
                     } else {
                         reEnrichStationsForZone(tracking.detectedZone)
+                        if (isInitial && tracking.detectedZone.id != prevZone.id) {
+                            loadTopStations()
+                        }
                     }
                 }
             }
@@ -423,10 +424,49 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     fun onLocationPermissionResult(granted: Boolean) {
         zoneTracker.refreshPermissionState()
         if (granted) {
-            zoneTracker.startTracking()
-            _messages.tryEmit("Ubicación activa: seguimiento AF en carretera listo.")
+            // Clear any manual override so the real GPS location takes priority immediately
+            viewModelScope.launch {
+                preferences.setManualZoneId(null)
+                zoneTracker.startTracking(forceImmediateSync = true)
+            }
+            _messages.tryEmit("Sincronizando ubicación real por GPS…")
         } else {
-            _messages.tryEmit("Puedes elegir tu provincia manualmente en Coche y FM.")
+            _messages.tryEmit("Permiso denegado. Puedes elegir tu provincia manualmente en Ajustes.")
+        }
+    }
+
+    fun syncGpsNow() {
+        zoneTracker.refreshPermissionState()
+        if (!zoneTracker.checkPermission()) {
+            _messages.tryEmit("Activa el permiso de ubicación para sincronizar tu provincia.")
+            return
+        }
+        if (!zoneTracker.checkSystemLocationEnabled()) {
+            _messages.tryEmit("Activa la Ubicación del móvil en los ajustes del sistema.")
+            return
+        }
+        viewModelScope.launch {
+            preferences.setManualZoneId(null)
+            zoneTracker.startTracking(forceImmediateSync = true)
+            val detected = zoneTracker.state.value.detectedProvince
+            if (detected != null) {
+                _messages.tryEmit("GPS sincronizado: ${detected.name}")
+            } else {
+                _messages.tryEmit("Buscando señal GPS real…")
+            }
+        }
+    }
+
+    fun refreshLocationOnResume() {
+        if (com.example.diagnostics.CrashReportManager.isSafeModeActive()) return
+        val prevHasPerm = _uiState.value.zoneTracking.hasLocationPermission
+        zoneTracker.refreshPermissionState()
+        val nowHasPerm = zoneTracker.checkPermission()
+        if (nowHasPerm && _uiState.value.settings.autoAfFollowEnabled) {
+            val shouldForce = !prevHasPerm || _uiState.value.zoneTracking.detectedProvince == null
+            if (shouldForce || !_uiState.value.zoneTracking.isTrackingActive) {
+                zoneTracker.startTracking(forceImmediateSync = shouldForce)
+            }
         }
     }
 
@@ -443,6 +483,9 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             val targetZone = zone ?: _uiState.value.zoneTracking.detectedZone
                 ?: FmRegionalDirectory.defaultZone
             _uiState.update { it.copy(activeZone = targetZone) }
+            if (zone == null && zoneTracker.checkPermission()) {
+                zoneTracker.startTracking(forceImmediateSync = true)
+            }
             if (targetZone.id != prevZone.id) {
                 handleZoneHandover(prevZone, targetZone)
             } else {

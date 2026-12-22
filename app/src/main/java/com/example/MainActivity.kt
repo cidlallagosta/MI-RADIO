@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,6 +82,14 @@ import com.example.viewmodel.RadioViewModel
 class MainActivity : ComponentActivity() {
 
     private val viewModel: RadioViewModel by viewModels()
+    private var mainUiActive = false
+
+    override fun onResume() {
+        super.onResume()
+        if (mainUiActive) {
+            viewModel.refreshLocationOnResume()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -94,6 +103,7 @@ class MainActivity : ComponentActivity() {
             var showRecovery by remember { mutableStateOf(needsRecovery) }
 
             if (showRecovery) {
+                SideEffect { mainUiActive = false }
                 val recoveryReport = remember { CrashReportManager.getOrCreateRecoveryReport(this@MainActivity) }
                 OndaLibreTheme(darkTheme = true) {
                     CrashRecoveryScreen(
@@ -110,6 +120,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             } else {
+                SideEffect { mainUiActive = true }
                 val state by viewModel.uiState.collectAsStateWithLifecycle()
                 LaunchedEffect(Unit) {
                     // Mark startup healthy once the app has survived cold initialization cleanly
@@ -166,6 +177,39 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
         contract = ActivityResultContracts.RequestPermission(),
         onResult = { /* Playback works regardless; notification shows if granted */ },
     )
+
+    // One-shot fine+coarse GPS permission launcher so real phones lock onto their province on first launch
+    val startupLocationLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+        onResult = { results ->
+            val granted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                results[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+            viewModel.onLocationPermissionResult(granted)
+        },
+    )
+
+    LaunchedEffect(Unit) {
+        if (CrashReportManager.isSafeModeActive()) return@LaunchedEffect
+        val prefs = context.getSharedPreferences("mi_radio_location_meta", android.content.Context.MODE_PRIVATE)
+        val hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (hasFine || hasCoarse) {
+            // Ensure tracking starts right away even if DataStore arrived late
+            viewModel.refreshLocationOnResume()
+        } else if (!prefs.getBoolean("auto_prompted_v2", false)) {
+            delay(500L)
+            val latestSettings = viewModel.uiState.value.settings
+            if (latestSettings.autoAfFollowEnabled && latestSettings.manualZoneId == null) {
+                prefs.edit().putBoolean("auto_prompted_v2", true).apply()
+                startupLocationLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                    ),
+                )
+            }
+        }
+    }
 
     val playStationWithNotifCheck: (com.example.data.model.RadioStation) -> Unit = { station ->
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -435,6 +479,7 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
                             onSelectManualZone = { viewModel.selectManualZone(it) },
                             onPinProvince = { viewModel.pinProvinceAsZone(it) },
                             onLocationPermissionResult = { viewModel.onLocationPermissionResult(it) },
+                            onSyncGpsNow = { viewModel.syncGpsNow() },
                             onSetSourceMode = { viewModel.setSourceMode(it) },
                             onRefreshHardware = { viewModel.refreshHardwareReport() },
                             onOpenAntennaInfo = {

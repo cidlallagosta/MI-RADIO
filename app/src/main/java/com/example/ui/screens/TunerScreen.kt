@@ -213,8 +213,15 @@ fun TunerScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        val headerZoneStatus = when {
+                            state.settings.manualZoneId != null -> "Zona manual • ${state.activeZone.displayName}"
+                            state.zoneTracking.detectedProvince != null -> "GPS • ${state.zoneTracking.detectedProvince.name} • AF"
+                            state.zoneTracking.isSyncing -> "Buscando GPS… (${state.activeZone.displayName})"
+                            state.zoneTracking.hasLocationPermission -> "GPS activo • esperando señal (${state.activeZone.displayName})"
+                            else -> "Sin GPS • ${state.activeZone.displayName}"
+                        }
                         Text(
-                            text = if (state.settings.autoAfFollowEnabled) "AF Activo • ${state.activeZone.displayName}" else "Zona: ${state.activeZone.displayName}",
+                            text = headerZoneStatus,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -396,14 +403,26 @@ fun TunerScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
+                            val isGpsLocked = state.settings.manualZoneId == null && state.zoneTracking.detectedProvince != null
+                            val isManual = state.settings.manualZoneId != null
+                            val zoneLabel = if (isManual) {
+                                state.activeZone.displayName
+                            } else {
+                                state.zoneTracking.detectedProvince?.name ?: state.activeZone.displayName
+                            }
                             Icon(
-                                imageVector = if (state.zoneTracking.isTrackingActive) Icons.Rounded.GpsFixed else Icons.Rounded.LocationOn,
+                                imageVector = if (isGpsLocked) Icons.Rounded.GpsFixed else Icons.Rounded.LocationOn,
                                 contentDescription = "Zona de cobertura FM",
-                                tint = if (state.zoneTracking.isTrackingActive) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                                tint = when {
+                                    isGpsLocked -> MaterialTheme.colorScheme.tertiary
+                                    isManual -> MaterialTheme.colorScheme.primary
+                                    state.zoneTracking.isSyncing -> MaterialTheme.colorScheme.secondary
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                                 modifier = Modifier.size(15.dp),
                             )
                             Text(
-                                text = state.zoneTracking.detectedProvince?.name ?: state.activeZone.displayName,
+                                text = zoneLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,

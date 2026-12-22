@@ -90,4 +90,36 @@ class LaunchSmokeTest {
             String.format(s.settingsUpdatesAvailableFormat, "v1.1")
         }
     }
+
+    @Test
+    fun zoneTrackerValidationAndBarcelonaMapping() {
+        val nullIsland = android.location.Location("gps").apply {
+            latitude = 0.0
+            longitude = 0.0
+            time = System.currentTimeMillis()
+        }
+        assertFalse(com.example.location.ZoneTracker.isValidLocation(nullIsland))
+
+        val now = System.currentTimeMillis()
+        val accurateBcn = android.location.Location("gps").apply {
+            latitude = 41.3874
+            longitude = 2.1686
+            accuracy = 15f
+            time = now
+        }
+        assertTrue(com.example.location.ZoneTracker.isValidLocation(accurateBcn))
+
+        val coarseMadrid = android.location.Location("network").apply {
+            latitude = 40.4168
+            longitude = -3.7038
+            accuracy = 15_000f
+            time = now + 10_000L
+        }
+        assertFalse(com.example.location.ZoneTracker.shouldReplaceLocation(accurateBcn, coarseMadrid))
+
+        val province = com.example.data.model.SpanishProvincesDirectory.findNearest(41.3874, 2.1686)
+        org.junit.Assert.assertEquals("barcelona", province.id)
+        val zone = com.example.data.model.FmRegionalDirectory.findNearestZone(province.latitude, province.longitude)
+        org.junit.Assert.assertEquals("barcelona", zone.id)
+    }
 }

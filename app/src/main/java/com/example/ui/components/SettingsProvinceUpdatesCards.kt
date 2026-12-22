@@ -3,6 +3,7 @@ package com.example.ui.components
 import android.Manifest
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -78,17 +79,23 @@ fun SettingsProvinceAndFmCard(
     onSelectManualZone: (FmZone?) -> Unit,
     onPinProvince: (SpanishProvince) -> Unit,
     onLocationPermissionResult: (Boolean) -> Unit,
+    onSyncGpsNow: () -> Unit,
     onSetSourceMode: (PlaybackSourceMode) -> Unit,
     onRefreshHardware: () -> Unit,
     onOpenAntennaInfo: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val extra = LocalExtraStrings.current
+    val context = LocalContext.current
     var showProvincePicker by remember { mutableStateOf(false) }
 
     val locationLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-        onResult = onLocationPermissionResult,
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+        onResult = { results ->
+            val granted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                results[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+            onLocationPermissionResult(granted)
+        },
     )
 
     Surface(
@@ -170,16 +177,28 @@ fun SettingsProvinceAndFmCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.LocationSearching,
-                        contentDescription = null,
-                        tint = if (state.zoneTracking.isTrackingActive) {
-                            MaterialTheme.colorScheme.tertiary
-                        } else {
-                            MaterialTheme.colorScheme.primary
-                        },
-                        modifier = Modifier.size(18.dp),
-                    )
+                    if (state.zoneTracking.isSyncing && state.settings.manualZoneId == null) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = when {
+                                state.settings.manualZoneId != null -> Icons.Rounded.LocationOn
+                                state.zoneTracking.detectedProvince != null -> Icons.Rounded.GpsFixed
+                                else -> Icons.Rounded.LocationSearching
+                            },
+                            contentDescription = null,
+                            tint = when {
+                                state.settings.manualZoneId != null -> MaterialTheme.colorScheme.primary
+                                state.zoneTracking.detectedProvince != null -> MaterialTheme.colorScheme.tertiary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         val detectedProvince = state.zoneTracking.detectedProvince
                         val statusText = when {
@@ -187,11 +206,8 @@ fun SettingsProvinceAndFmCard(
                                 extra.carGpsRepeaterFormat,
                                 "${state.activeZone.displayName} (${state.activeZone.province})",
                             )
-                            detectedProvince != null -> String.format(
-                                extra.carGpsProvinceFormat,
-                                detectedProvince.name,
-                                detectedProvince.community,
-                            )
+                            state.zoneTracking.isSyncing -> "Buscando señal GPS real…"
+                            detectedProvince != null -> state.zoneTracking.statusMessage
                             else -> state.zoneTracking.statusMessage
                         }
                         Text(
@@ -203,7 +219,7 @@ fun SettingsProvinceAndFmCard(
                 }
             }
 
-            // Primary buttons: 52 provinces selector + GPS permission + Reset GPS
+            // Primary buttons: 52 provinces selector + GPS permission / Sync now + Reset GPS
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -225,19 +241,71 @@ fun SettingsProvinceAndFmCard(
 
                 OutlinedButton(
                     onClick = {
-                        locationLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                        if (!state.zoneTracking.hasLocationPermission) {
+                            locationLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                                ),
+                            )
+                        } else {
+                            onSyncGpsNow()
+                        }
                     },
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .testTag("settings_request_location_button"),
                 ) {
-                    Text(
-                        if (state.zoneTracking.hasLocationPermission) {
-                            extra.carGpsActiveBadge
+                    Icon(
+                        imageVector = if (state.zoneTracking.hasLocationPermission) {
+                            Icons.Rounded.GpsFixed
                         } else {
-                            extra.carGpsActivateButton
+                            Icons.Rounded.LocationSearching
+                        },
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        when {
+                            !state.zoneTracking.hasLocationPermission -> extra.carGpsActivateButton
+                            state.zoneTracking.isSyncing -> "Sincronizando…"
+                            else -> "Sincronizar GPS"
                         },
                     )
+                }
+
+                if (state.zoneTracking.hasLocationPermission && !state.zoneTracking.hasFinePermission) {
+                    TextButton(
+                        onClick = {
+                            locationLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                                ),
+                            )
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_upgrade_fine_gps_button"),
+                    ) {
+                        Text("Usar preciso")
+                    }
+                }
+
+                if (state.zoneTracking.hasLocationPermission && !state.zoneTracking.isSystemLocationEnabled) {
+                    TextButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                            }
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_open_location_system_button"),
+                    ) {
+                        Text("Abrir ubicación")
+                    }
                 }
 
                 if (state.settings.manualZoneId != null) {
