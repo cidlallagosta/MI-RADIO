@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Feedback
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
@@ -71,6 +72,7 @@ fun SettingsCrashReportsCard(
     val reports by CrashReportManager.reports.collectAsStateWithLifecycle()
     val captureEnabled by CrashReportManager.captureEnabled.collectAsStateWithLifecycle()
     var showReportsDialog by remember { mutableStateOf(false) }
+    var showFeedbackDialog by remember { mutableStateOf(false) }
 
     val hasValidRepo = CrashReportManager.isValidRepoSlug(repoSlug)
 
@@ -157,11 +159,27 @@ fun SettingsCrashReportsCard(
                 }
             }
 
+            Button(
+                onClick = { showFeedbackDialog = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("settings_report_feedback_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Feedback,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Reportar fallo o mejora")
+            }
+
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Button(
+                OutlinedButton(
                     onClick = { showReportsDialog = true },
                     modifier = Modifier
                         .heightIn(min = 48.dp)
@@ -240,6 +258,14 @@ fun SettingsCrashReportsCard(
                 onShowMessage("Informes eliminados")
             },
             onDismiss = { showReportsDialog = false },
+        )
+    }
+
+    if (showFeedbackDialog) {
+        FeedbackReportDialog(
+            repoSlug = repoSlug,
+            onShowMessage = onShowMessage,
+            onDismiss = { showFeedbackDialog = false },
         )
     }
 }

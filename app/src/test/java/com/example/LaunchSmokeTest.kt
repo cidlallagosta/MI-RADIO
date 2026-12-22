@@ -122,4 +122,29 @@ class LaunchSmokeTest {
         val zone = com.example.data.model.FmRegionalDirectory.findNearestZone(province.latitude, province.longitude)
         org.junit.Assert.assertEquals("barcelona", zone.id)
     }
+
+    @Test
+    fun feedbackReportBuilderEncodesGitHubUrlAndAiPrompt() {
+        val report = com.example.diagnostics.FeedbackReportBuilder.buildReport(
+            category = com.example.diagnostics.FeedbackCategory.BUG,
+            userDescription = "No cambia de emisora & se queda en silencio",
+            crashReports = emptyList(),
+            includeLogcat = false,
+        )
+
+        val repoUrl = com.example.diagnostics.FeedbackReportBuilder.buildGitHubUrl("usuario/mi-radio", report)
+        assertTrue(repoUrl.startsWith("https://github.com/usuario/mi-radio/issues/new?title="))
+        assertTrue(repoUrl.contains("&body="))
+        assertFalse(repoUrl.contains(" & "))
+
+        val fallbackUrl = com.example.diagnostics.FeedbackReportBuilder.buildGitHubUrl("", report)
+        assertTrue(fallbackUrl.startsWith("https://github.com/issues/new?title="))
+        assertTrue(fallbackUrl.contains("&body="))
+
+        val prompt = com.example.diagnostics.FeedbackReportBuilder.formatForAiStudioPrompt(report)
+        assertTrue(prompt.contains("Mi RADIO"))
+        assertTrue(prompt.contains(report.appVersion))
+        assertTrue(prompt.contains("No cambia de emisora"))
+        assertTrue(prompt.contains("Logs internos recientes"))
+    }
 }
