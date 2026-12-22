@@ -148,10 +148,12 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             restoreCachedStationsFast()
             loadTopStations()
         }
-        viewModelScope.launch(Dispatchers.Default) {
-            delay(120)
-            withContext(Dispatchers.Main) {
-                playerController.connect()
+        if (!com.example.diagnostics.CrashReportManager.isSafeModeActive()) {
+            viewModelScope.launch(Dispatchers.Default) {
+                delay(250)
+                withContext(Dispatchers.Main) {
+                    playerController.connect()
+                }
             }
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -204,14 +206,16 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                 if (!settingsLoadedOnce) {
                     settingsLoadedOnce = true
                     lastLoadedCountry = settings.countryCodeFilter
-                    tryAutoResume(settings)
-                    if (settings.autoAfFollowEnabled && _uiState.value.zoneTracking.hasLocationPermission) {
-                        viewModelScope.launch(Dispatchers.IO) {
-                            zoneTracker.startTracking()
+                    if (!com.example.diagnostics.CrashReportManager.isSafeModeActive()) {
+                        tryAutoResume(settings)
+                        if (settings.autoAfFollowEnabled && _uiState.value.zoneTracking.hasLocationPermission) {
+                            viewModelScope.launch(Dispatchers.IO) {
+                                zoneTracker.startTracking()
+                            }
                         }
-                    }
-                    if (settings.autoCheckUpdatesEnabled && settings.updateRepoSlug.isNotBlank()) {
-                        checkForAppUpdates(settings.updateRepoSlug, silentIfMissing = true)
+                        if (settings.autoCheckUpdatesEnabled && settings.updateRepoSlug.isNotBlank()) {
+                            checkForAppUpdates(settings.updateRepoSlug, silentIfMissing = true)
+                        }
                     }
                 } else if (lastLoadedCountry != settings.countryCodeFilter) {
                     lastLoadedCountry = settings.countryCodeFilter

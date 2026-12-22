@@ -1,0 +1,93 @@
+package com.example
+
+import android.app.Application
+import androidx.media3.common.util.UnstableApi
+import androidx.test.core.app.ApplicationProvider
+import com.example.audio.RadioPlaybackService
+import com.example.data.model.AppLanguage
+import com.example.data.remote.AppMoshi
+import com.example.data.repository.FavoriteBackupItem
+import com.example.diagnostics.CrashReportManager
+import com.example.localization.resolveExtraStrings
+import com.squareup.moshi.Types
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@OptIn(UnstableApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class LaunchSmokeTest {
+
+    @Test
+    fun playbackServiceCreatesAndDestroysWithoutCrash() {
+        val controller = Robolectric.buildService(RadioPlaybackService::class.java)
+        controller.create()
+        Thread.sleep(200)
+        controller.destroy()
+    }
+
+    @Test
+    fun moshiAdaptersAndCrashReportWork() {
+        val listType = Types.newParameterizedType(List::class.java, FavoriteBackupItem::class.java)
+        val adapter = AppMoshi.instance.adapter<List<FavoriteBackupItem>>(listType)
+        val json = adapter.toJson(
+            listOf(FavoriteBackupItem(uuid = "u1", presetSlot = 1, name = "SER", streamUrl = "https://example.com"))
+        )
+        val parsed = adapter.fromJson(json)
+        assertTrue(!parsed.isNullOrEmpty())
+
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        CrashReportManager.clearAll(ctx)
+        val report = CrashReportManager.createTestReport(ctx)
+        val url = CrashReportManager.buildGitHubIssueUrl("user/repo", report)
+        assertTrue(!url.isNullOrBlank())
+        CrashReportManager.clearAll(ctx)
+    }
+
+    @Test
+    fun crashLoopBreakerDetectsAbruptLaunchExit() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        CrashReportManager.clearAll(ctx)
+        CrashReportManager.install(ctx)
+
+        // First clean launch should NOT trigger recovery
+        assertFalse(CrashReportManager.checkAndMarkLaunchStarted(ctx))
+        // Second launch while previous never called markLaunchHealthy() MUST trigger recovery
+        assertTrue(CrashReportManager.checkAndMarkLaunchStarted(ctx))
+        val recoveryReport = CrashReportManager.getOrCreateRecoveryReport(ctx)
+        assertTrue(recoveryReport.shortSummary.isNotBlank())
+
+        // Safe mode clears loop flag and enables safe mode
+        CrashReportManager.continueInSafeMode(ctx)
+        assertTrue(CrashReportManager.isSafeModeActive())
+        CrashReportManager.retryNormalLaunch(ctx)
+        assertFalse(CrashReportManager.isSafeModeActive())
+        CrashReportManager.markLaunchHealthy(ctx)
+        assertFalse(CrashReportManager.checkAndMarkLaunchStarted(ctx))
+
+        CrashReportManager.clearAll(ctx)
+    }
+
+    @Test
+    fun allExtraFormatStringsAreValid() {
+        for (lang in AppLanguage.entries) {
+            val s = resolveExtraStrings(lang)
+            String.format(s.reconnectingFormat, 1, 4)
+            String.format(s.stationMemoryActiveFormat, "SER")
+            String.format(s.favoritesSubtitleFormat, 5)
+            String.format(s.favoritesImportSuccessFormat, 3)
+            String.format(s.favoritesSlotLabelFormat, 1)
+            String.format(s.carGpsProvinceFormat, "Barcelona", "Cataluña")
+            String.format(s.carGpsRepeaterFormat, "Barcelona")
+            String.format(s.provinceCountFormat, 52)
+            String.format(s.orientationToastFormat, "Auto")
+            String.format(s.settingsUpdatesCurrentVersionFormat, "1.0")
+            String.format(s.settingsUpdatesAvailableFormat, "v1.1")
+        }
+    }
+}

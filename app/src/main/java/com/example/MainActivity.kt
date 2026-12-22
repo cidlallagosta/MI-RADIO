@@ -61,11 +61,13 @@ import com.example.localization.LocalExtraStrings
 import com.example.localization.resolveAppStrings
 import com.example.localization.resolveExtraStrings
 import com.example.diagnostics.CrashReportManager
+import com.example.ui.components.CrashRecoveryScreen
 import com.example.ui.components.HardwareFmInfoSheet
 import com.example.ui.components.ListeningHistorySheet
 import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.PendingCrashPromptDialog
 import com.example.ui.components.SleepTimerSheet
+import kotlinx.coroutines.delay
 import com.example.ui.navigation.AppDestination
 import com.example.ui.screens.EqualizerScreen
 import com.example.ui.screens.ExploreScreen
@@ -82,21 +84,57 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // Ensure crash capture is active even if a test or system path bypassed Application.onCreate
+        CrashReportManager.install(this)
+        val needsRecovery = CrashReportManager.checkAndMarkLaunchStarted(this)
+        val cachedRepoSlug = CrashReportManager.getCachedRepoSlug(this)
+        runCatching { enableEdgeToEdge() }
+
         setContent {
-            val state by viewModel.uiState.collectAsStateWithLifecycle()
-            LaunchedEffect(state.settings.screenOrientation) {
-                val desiredOrientation = when (state.settings.screenOrientation) {
-                    ScreenOrientationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                    ScreenOrientationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                    ScreenOrientationMode.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            var showRecovery by remember { mutableStateOf(needsRecovery) }
+
+            if (showRecovery) {
+                val recoveryReport = remember { CrashReportManager.getOrCreateRecoveryReport(this@MainActivity) }
+                OndaLibreTheme(darkTheme = true) {
+                    CrashRecoveryScreen(
+                        report = recoveryReport,
+                        repoSlug = cachedRepoSlug,
+                        onContinueSafeMode = {
+                            CrashReportManager.continueInSafeMode(this@MainActivity)
+                            showRecovery = false
+                        },
+                        onRetryNormal = {
+                            CrashReportManager.retryNormalLaunch(this@MainActivity)
+                            showRecovery = false
+                        },
+                    )
                 }
-                if (requestedOrientation != desiredOrientation) {
-                    runCatching { requestedOrientation = desiredOrientation }
+            } else {
+                val state by viewModel.uiState.collectAsStateWithLifecycle()
+                LaunchedEffect(Unit) {
+                    // Mark startup healthy once the app has survived cold initialization cleanly
+                    delay(2_500L)
+                    CrashReportManager.markLaunchHealthy(this@MainActivity)
                 }
-            }
-            OndaLibreTheme(darkTheme = state.settings.darkThemeEnabled) {
-                OndaLibreApp(viewModel = viewModel)
+                LaunchedEffect(state.settings.updateRepoSlug) {
+                    if (state.settings.updateRepoSlug.isNotBlank()) {
+                        CrashReportManager.setCachedRepoSlug(this@MainActivity, state.settings.updateRepoSlug)
+                    }
+                }
+                LaunchedEffect(state.settings.screenOrientation) {
+                    if (CrashReportManager.isSafeModeActive()) return@LaunchedEffect
+                    val desiredOrientation = when (state.settings.screenOrientation) {
+                        ScreenOrientationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                        ScreenOrientationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                        ScreenOrientationMode.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    }
+                    if (requestedOrientation != desiredOrientation) {
+                        runCatching { requestedOrientation = desiredOrientation }
+                    }
+                }
+                OndaLibreTheme(darkTheme = state.settings.darkThemeEnabled) {
+                    OndaLibreApp(viewModel = viewModel)
+                }
             }
         }
     }

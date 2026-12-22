@@ -21,6 +21,7 @@ import androidx.media3.session.MediaSessionService
 import com.example.MainActivity
 import com.example.R
 import com.example.data.model.AudioFxConfig
+import com.example.diagnostics.CrashReportManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -41,11 +42,14 @@ class RadioPlaybackService : MediaSessionService() {
     private var effectsController: AudioEffectsController? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var lastAudioSessionId: Int = 0
+    private var hasStartedPlayback: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
         runCatching { createNotificationChannel() }
-        effectsController = AudioEffectsController(this)
+        if (!CrashReportManager.isSafeModeActive()) {
+            effectsController = AudioEffectsController(this)
+        }
         dspProcessor.updateConfig(AudioEngineBridge.config.value)
 
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
@@ -86,13 +90,14 @@ class RadioPlaybackService : MediaSessionService() {
         player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 lastAudioSessionId = audioSessionId
-                if (audioSessionId > 0) {
+                if (hasStartedPlayback && audioSessionId > 0) {
                     dispatchEffectsAttach(audioSessionId, AudioEngineBridge.config.value)
                 }
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
+                    hasStartedPlayback = true
                     // Read ExoPlayer property strictly on the main thread
                     val sessionId = player.audioSessionId
                     lastAudioSessionId = sessionId
@@ -103,13 +108,16 @@ class RadioPlaybackService : MediaSessionService() {
             }
         })
 
-        // Collect on Dispatchers.Main.immediate so player.audioSessionId is never read off-thread
+        // Collect on Dispatchers.Main.immediate so player.audioSessionId is never read off-thread.
+        // Only attach hardware AudioFX after actual playback starts (prevents cold-launch HAL crashes).
         serviceScope.launch {
             AudioEngineBridge.config.collect { fxConfig ->
                 dspProcessor.updateConfig(fxConfig)
-                val sessionId = player.audioSessionId.takeIf { it > 0 } ?: lastAudioSessionId
-                if (sessionId > 0) {
-                    dispatchEffectsAttach(sessionId, fxConfig)
+                if (hasStartedPlayback) {
+                    val sessionId = player.audioSessionId.takeIf { it > 0 } ?: lastAudioSessionId
+                    if (sessionId > 0) {
+                        dispatchEffectsAttach(sessionId, fxConfig)
+                    }
                 }
             }
         }
@@ -130,6 +138,7 @@ class RadioPlaybackService : MediaSessionService() {
     }
 
     private fun dispatchEffectsAttach(sessionId: Int, fxConfig: AudioFxConfig) {
+        if (CrashReportManager.isSafeModeActive()) return
         val controller = effectsController ?: return
         serviceScope.launch(Dispatchers.IO) {
             runCatching { controller.attach(sessionId, fxConfig) }

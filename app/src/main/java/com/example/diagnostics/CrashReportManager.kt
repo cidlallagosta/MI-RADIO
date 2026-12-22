@@ -54,6 +54,9 @@ object CrashReportManager {
     private const val PREFS_NAME = "mi_radio_crash_meta"
     private const val KEY_CAPTURE_ENABLED = "capture_enabled"
     private const val KEY_PENDING_CRASH_ID = "pending_crash_id"
+    private const val KEY_LAUNCH_IN_PROGRESS = "launch_in_progress"
+    private const val KEY_CONSECUTIVE_CRASHES = "consecutive_crashes"
+    private const val KEY_SAFE_MODE = "safe_mode_active"
     private const val FILE_NAME = "crash_reports.json"
     private const val MAX_REPORTS = 20
     private const val MAX_STACKTRACE_CHARS = 12_000
@@ -68,6 +71,9 @@ object CrashReportManager {
     @Volatile
     private var appContext: Context? = null
 
+    @Volatile
+    private var safeModeFlag: Boolean = false
+
     private var previousHandler: Thread.UncaughtExceptionHandler? = null
 
     private val _reports = MutableStateFlow<List<CrashReport>>(emptyList())
@@ -79,6 +85,14 @@ object CrashReportManager {
     private val _captureEnabled = MutableStateFlow(true)
     val captureEnabled: StateFlow<Boolean> = _captureEnabled.asStateFlow()
 
+    private val _recoveryNeeded = MutableStateFlow(false)
+    val recoveryNeeded: StateFlow<Boolean> = _recoveryNeeded.asStateFlow()
+
+    private val _safeModeActive = MutableStateFlow(false)
+    val safeModeActive: StateFlow<Boolean> = _safeModeActive.asStateFlow()
+
+    fun isSafeModeActive(): Boolean = safeModeFlag
+
     fun install(context: Context) {
         val ctx = context.applicationContext
         appContext = ctx
@@ -86,6 +100,8 @@ object CrashReportManager {
             val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val enabled = prefs.getBoolean(KEY_CAPTURE_ENABLED, true)
             _captureEnabled.value = enabled
+            safeModeFlag = prefs.getBoolean(KEY_SAFE_MODE, false)
+            _safeModeActive.value = safeModeFlag
 
             val loaded = loadReportsLocked(ctx)
             _reports.value = loaded
@@ -102,8 +118,8 @@ object CrashReportManager {
             previousHandler = Thread.getDefaultUncaughtExceptionHandler()
             Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
                 runCatching {
-                    val isEnabled = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                        .getBoolean(KEY_CAPTURE_ENABLED, true)
+                    val sp = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    val isEnabled = sp.getBoolean(KEY_CAPTURE_ENABLED, true)
                     if (isEnabled) {
                         val report = buildReport(
                             threadName = thread.name,
@@ -112,10 +128,134 @@ object CrashReportManager {
                         )
                         persistCrashSynchronously(ctx, report, markPending = true)
                     }
+                    sp.edit()
+                        .putBoolean(KEY_LAUNCH_IN_PROGRESS, true)
+                        .putInt(KEY_CONSECUTIVE_CRASHES, sp.getInt(KEY_CONSECUTIVE_CRASHES, 0) + 1)
+                        .commit()
                 }
                 previousHandler?.uncaughtException(thread, throwable)
             }
         }
+    }
+
+    /**
+     * Called synchronously at the very start of MainActivity.onCreate().
+     * Returns true when the previous launch exited abruptly (Java or native crash)
+     * so MainActivity can render a minimal recovery screen instead of crash-looping.
+     */
+    fun checkAndMarkLaunchStarted(context: Context): Boolean {
+        val ctx = context.applicationContext
+        appContext = ctx
+        synchronized(lock) {
+            val sp = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val prevCrashed = sp.getBoolean(KEY_LAUNCH_IN_PROGRESS, false)
+            val hasPending = !sp.getString(KEY_PENDING_CRASH_ID, null).isNullOrBlank()
+            val prevCount = sp.getInt(KEY_CONSECUTIVE_CRASHES, 0)
+
+            if (prevCrashed || hasPending || prevCount >= 1) {
+                // Ensure a diagnostic entry exists even if the previous crash was native (SIGABRT/SIGSEGV)
+                if (_pendingCrash.value == null && prevCrashed) {
+                    val fallback = buildNativeSuspectReport()
+                    persistCrashSynchronously(ctx, fallback, markPending = true)
+                }
+                _recoveryNeeded.value = true
+                return true
+            }
+
+            sp.edit()
+                .putBoolean(KEY_LAUNCH_IN_PROGRESS, true)
+                .commit()
+            _recoveryNeeded.value = false
+            return false
+        }
+    }
+
+    /** Called once MainActivity has remained alive past cold startup. */
+    fun markLaunchHealthy(context: Context) {
+        val ctx = context.applicationContext
+        synchronized(lock) {
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_LAUNCH_IN_PROGRESS, false)
+                .putInt(KEY_CONSECUTIVE_CRASHES, 0)
+                .apply()
+        }
+    }
+
+    fun continueInSafeMode(context: Context) {
+        val ctx = context.applicationContext
+        synchronized(lock) {
+            safeModeFlag = true
+            _safeModeActive.value = true
+            _recoveryNeeded.value = false
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_SAFE_MODE, true)
+                .putBoolean(KEY_LAUNCH_IN_PROGRESS, false)
+                .putInt(KEY_CONSECUTIVE_CRASHES, 0)
+                .remove(KEY_PENDING_CRASH_ID)
+                .commit()
+            _pendingCrash.value = null
+        }
+    }
+
+    fun retryNormalLaunch(context: Context) {
+        val ctx = context.applicationContext
+        synchronized(lock) {
+            safeModeFlag = false
+            _safeModeActive.value = false
+            _recoveryNeeded.value = false
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_SAFE_MODE, false)
+                .putBoolean(KEY_LAUNCH_IN_PROGRESS, true)
+                .putInt(KEY_CONSECUTIVE_CRASHES, 0)
+                .remove(KEY_PENDING_CRASH_ID)
+                .commit()
+            _pendingCrash.value = null
+        }
+    }
+
+    fun getOrCreateRecoveryReport(context: Context): CrashReport {
+        _pendingCrash.value?.let { return it }
+        _reports.value.firstOrNull { !it.isTest }?.let { return it }
+        val fallback = buildNativeSuspectReport()
+        persistCrashSynchronously(context.applicationContext, fallback, markPending = false)
+        return fallback
+    }
+
+    private fun buildNativeSuspectReport(): CrashReport {
+        val abis = Build.SUPPORTED_ABIS.joinToString(", ").ifBlank { "desconocido" }
+        return CrashReport(
+            id = UUID.randomUUID().toString(),
+            timestampMs = System.currentTimeMillis(),
+            appVersion = BuildConfig.VERSION_NAME,
+            versionCode = BuildConfig.VERSION_CODE,
+            androidVersion = Build.VERSION.RELEASE ?: "?",
+            apiLevel = Build.VERSION.SDK_INT,
+            deviceBrand = Build.BRAND.orEmpty().replaceFirstChar { it.uppercase() },
+            deviceModel = Build.MODEL.orEmpty(),
+            supportedAbis = abis,
+            threadName = "main/native",
+            exceptionClass = "AbruptProcessExit",
+            message = "La app se cerró abruptamente durante el inicio (posible fallo nativo de audio, gráficos o sistema).",
+            stackTrace = "El inicio anterior no llegó a completarse y no dejó excepción Kotlin/Java.\nEsto suele deberse a un cierre nativo (p. ej. HAL de audio/efectos, aceleración gráfica o cierre forzado del sistema en ${Build.BRAND} ${Build.MODEL}).",
+            isTest = false,
+        )
+    }
+
+    fun setCachedRepoSlug(context: Context, slug: String) {
+        val cleaned = cleanRepoSlug(slug)
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString("cached_repo_slug", cleaned)
+            .apply()
+    }
+
+    fun getCachedRepoSlug(context: Context): String {
+        return context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString("cached_repo_slug", "")
+            .orEmpty()
     }
 
     fun setCaptureEnabled(context: Context, enabled: Boolean) {
@@ -183,9 +323,12 @@ object CrashReportManager {
             ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .remove(KEY_PENDING_CRASH_ID)
+                .putBoolean(KEY_LAUNCH_IN_PROGRESS, false)
+                .putInt(KEY_CONSECUTIVE_CRASHES, 0)
                 .apply()
             _reports.value = emptyList()
             _pendingCrash.value = null
+            _recoveryNeeded.value = false
         }
     }
 
