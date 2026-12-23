@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.diagnostics.CrashReport
 import com.example.diagnostics.CrashReportManager
+import com.example.diagnostics.GitHubAutoIssueReporter
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -71,10 +72,12 @@ fun SettingsCrashReportsCard(
     val context = LocalContext.current
     val reports by CrashReportManager.reports.collectAsStateWithLifecycle()
     val captureEnabled by CrashReportManager.captureEnabled.collectAsStateWithLifecycle()
+    val autoIssueStatus by GitHubAutoIssueReporter.status.collectAsStateWithLifecycle()
     var showReportsDialog by remember { mutableStateOf(false) }
     var showFeedbackDialog by remember { mutableStateOf(false) }
 
-    val hasValidRepo = CrashReportManager.isValidRepoSlug(repoSlug)
+    val hasValidRepo = CrashReportManager.isValidRepoSlug(repoSlug) ||
+        GitHubAutoIssueReporter.resolveRepoSlug(context) != null
 
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -144,19 +147,31 @@ fun SettingsCrashReportsCard(
                 )
             }
 
-            if (!hasValidRepo) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = "Para enviar informes directamente como Issue a GitHub, introduce tu repositorio (usuario/repositorio) en la tarjeta de Actualizaciones de arriba.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(12.dp),
-                    )
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                val statusMessage = when {
+                    autoIssueStatus.isConfigured && autoIssueStatus.pendingCount > 0 ->
+                        "Auto-fix activo • ${autoIssueStatus.pendingCount} error(es) pendiente(s) de enviar a GitHub."
+                    autoIssueStatus.isConfigured ->
+                        "Auto-fix activo: los errores no controlados crean un Issue en GitHub con la etiqueta auto-fix."
+                    !hasValidRepo ->
+                        "Para crear Issues automáticos (auto-fix), configura GITHUB_AUTO_FIX_TOKEN en Secrets y usuario/repositorio en Actualizaciones."
+                    else ->
+                        "Para activar el envío automático (auto-fix), añade GITHUB_AUTO_FIX_TOKEN en el panel Secrets de AI Studio."
                 }
+                Text(
+                    text = statusMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (autoIssueStatus.isConfigured) {
+                        MaterialTheme.colorScheme.tertiary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.padding(12.dp),
+                )
             }
 
             Button(

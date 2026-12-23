@@ -113,6 +113,8 @@ object CrashReportManager {
                 null
             }
 
+            GitHubAutoIssueReporter.install(ctx)
+
             if (installed) return
             installed = true
             previousHandler = Thread.getDefaultUncaughtExceptionHandler()
@@ -127,6 +129,8 @@ object CrashReportManager {
                             isTest = false,
                         )
                         persistCrashSynchronously(ctx, report, markPending = true)
+                        GitHubAutoIssueReporter.enqueueSynchronously(ctx, report)
+                        GitHubAutoIssueReporter.attemptSendInBackground(ctx, report)
                     }
                     sp.edit()
                         .putBoolean(KEY_LAUNCH_IN_PROGRESS, true)
@@ -136,6 +140,28 @@ object CrashReportManager {
                 previousHandler?.uncaughtException(thread, throwable)
             }
         }
+    }
+
+    /**
+     * Records an uncaught coroutine/async exception (Android equivalent of `unhandledrejection`),
+     * queues it for automatic GitHub `auto-fix` issue creation, and triggers a background POST.
+     */
+    fun recordUnhandledAsyncError(context: Context, threadName: String, throwable: Throwable) {
+        val ctx = context.applicationContext
+        val report = synchronized(lock) {
+            val sp = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            if (!sp.getBoolean(KEY_CAPTURE_ENABLED, true)) return
+            val built = buildReport(
+                threadName = threadName,
+                throwable = throwable,
+                isTest = false,
+            )
+            persistCrashSynchronously(ctx, built, markPending = false)
+            _reports.value = loadReportsLocked(ctx)
+            built
+        }
+        GitHubAutoIssueReporter.enqueueSynchronously(ctx, report)
+        GitHubAutoIssueReporter.attemptSendInBackground(ctx, report)
     }
 
     /**
@@ -246,10 +272,15 @@ object CrashReportManager {
 
     fun setCachedRepoSlug(context: Context, slug: String) {
         val cleaned = cleanRepoSlug(slug)
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val ctx = context.applicationContext
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString("cached_repo_slug", cleaned)
             .apply()
+        GitHubAutoIssueReporter.refreshStatus(ctx)
+        if (GitHubAutoIssueReporter.isConfigured(ctx)) {
+            GitHubAutoIssueReporter.flushPendingAsync(ctx)
+        }
     }
 
     fun getCachedRepoSlug(context: Context): String {

@@ -40,7 +40,11 @@ class RadioPlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private val dspProcessor = RadioDspAudioProcessor()
     private var effectsController: AudioEffectsController? = null
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val serviceScope = CoroutineScope(
+        SupervisorJob() +
+            Dispatchers.Main.immediate +
+            com.example.diagnostics.GitHubAutoIssueReporter.coroutineExceptionHandler,
+    )
     private var lastAudioSessionId: Int = 0
     private var hasStartedPlayback: Boolean = false
 

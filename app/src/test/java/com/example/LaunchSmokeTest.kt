@@ -147,4 +147,26 @@ class LaunchSmokeTest {
         assertTrue(prompt.contains("No cambia de emisora"))
         assertTrue(prompt.contains("Logs internos recientes"))
     }
+
+    @Test
+    fun gitHubAutoIssueReporterBuildsValidEndpointAndPayload() {
+        val validEndpoint = com.example.diagnostics.GitHubAutoIssueReporter.buildIssueEndpointUrl("owner/my-repo")
+        org.junit.Assert.assertEquals("https://api.github.com/repos/owner/my-repo/issues", validEndpoint)
+
+        org.junit.Assert.assertNull(
+            com.example.diagnostics.GitHubAutoIssueReporter.buildIssueEndpointUrl("javascript:alert(1)")
+        )
+        org.junit.Assert.assertNull(
+            com.example.diagnostics.GitHubAutoIssueReporter.buildIssueEndpointUrl("owner/repo/extra")
+        )
+
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        val report = CrashReportManager.createTestReport(ctx)
+        val payloadJson = com.example.diagnostics.GitHubAutoIssueReporter.buildIssuePayloadJson(report)
+        val parsed = org.json.JSONObject(payloadJson)
+        assertTrue(parsed.getString("title").contains("[auto-fix]"))
+        assertTrue(parsed.getString("body").contains(report.exceptionClass))
+        org.junit.Assert.assertEquals("auto-fix", parsed.getJSONArray("labels").getString(0))
+        CrashReportManager.clearAll(ctx)
+    }
 }
