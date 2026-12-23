@@ -60,7 +60,10 @@ sealed class UpdateCheckState {
     data object Checking : UpdateCheckState()
     data object MissingRepo : UpdateCheckState()
     data object UpToDate : UpdateCheckState()
-    data class UpdateAvailable(val latestTag: String, val downloadUrl: String) : UpdateCheckState()
+    data class UpdateAvailable(val info: com.example.update.ReleaseUpdateInfo) : UpdateCheckState() {
+        val latestTag: String get() = info.latestTag
+        val downloadUrl: String get() = info.htmlUrl
+    }
     data object Error : UpdateCheckState()
 }
 
@@ -95,6 +98,8 @@ data class RadioUiState(
     val dialFrequencyMhz: Float = 93.9f,
     val lastHandoverEvent: AfHandoverEvent? = null,
     val updateCheckState: UpdateCheckState = UpdateCheckState.Idle,
+    val updateDownloadState: com.example.update.UpdateDownloadState = com.example.update.UpdateDownloadState.Idle,
+    val showUpdateDialog: Boolean = false,
 ) {
     val favoriteCount: Int get() = favorites.size
     val isCurrentFavorite: Boolean
@@ -211,8 +216,8 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                         if (settings.autoAfFollowEnabled && zoneTracker.checkPermission()) {
                             zoneTracker.startTracking(forceImmediateSync = true)
                         }
-                        if (settings.autoCheckUpdatesEnabled && settings.updateRepoSlug.isNotBlank()) {
-                            checkForAppUpdates(settings.updateRepoSlug, silentIfMissing = true)
+                        if (settings.autoCheckUpdatesEnabled) {
+                            checkForAppUpdates(settings.updateRepoSlug, silentIfMissing = true, openDialogOnFound = true)
                         }
                     }
                 } else if (lastLoadedCountry != settings.countryCodeFilter) {
@@ -963,9 +968,14 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { preferences.setUpdateRepoSlug(cleaned) }
     }
 
-    fun checkForAppUpdates(rawSlug: String = _uiState.value.settings.updateRepoSlug, silentIfMissing: Boolean = false) {
-        val slug = rawSlug.trim().removePrefix("https://github.com/").trim('/')
-        if (!slug.matches(Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"))) {
+    fun checkForAppUpdates(
+        rawSlug: String = _uiState.value.settings.updateRepoSlug,
+        silentIfMissing: Boolean = false,
+        openDialogOnFound: Boolean = true,
+    ) {
+        val app = getApplication<Application>()
+        val slug = com.example.update.AppUpdateManager.resolveRepoSlug(app, rawSlug)
+        if (slug == null) {
             if (!silentIfMissing) {
                 _uiState.update { it.copy(updateCheckState = UpdateCheckState.MissingRepo) }
             }
@@ -973,58 +983,126 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             _uiState.update { it.copy(updateCheckState = UpdateCheckState.Checking) }
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val conn = java.net.URL("https://api.github.com/repos/$slug/releases/latest")
-                        .openConnection() as java.net.HttpURLConnection
-                    conn.connectTimeout = 5000
-                    conn.readTimeout = 5000
-                    conn.setRequestProperty("Accept", "application/vnd.github+json")
-                    conn.setRequestProperty("User-Agent", "MiRADIO/1.0 (Android)")
-                    try {
-                        if (conn.responseCode == 200) {
-                            val body = conn.inputStream.bufferedReader().use { it.readText() }
-                            val tagMatch = Regex("\"tag_name\"\\s*:\\s*\"([^\"]+)\"").find(body)
-                            val urlMatch = Regex("\"html_url\"\\s*:\\s*\"(https://github\\.com/[^\"]+)\"").find(body)
-                            val latestTag = tagMatch?.groupValues?.getOrNull(1).orEmpty()
-                            val downloadUrl = urlMatch?.groupValues?.getOrNull(1)
-                                ?: "https://github.com/$slug/releases"
-                            if (latestTag.isBlank()) {
-                                UpdateCheckState.UpToDate
-                            } else {
-                                val normalizedLatest = latestTag.trimStart('v', 'V')
-                                val currentVer = com.example.BuildConfig.VERSION_NAME.trimStart('v', 'V')
-                                if (normalizedLatest != currentVer && compareVersions(normalizedLatest, currentVer) > 0) {
-                                    UpdateCheckState.UpdateAvailable(latestTag, downloadUrl)
-                                } else {
-                                    UpdateCheckState.UpToDate
-                                }
-                            }
-                        } else if (conn.responseCode == 404) {
-                            // No tagged GitHub Release yet; user downloads APKs from Actions workflow
-                            UpdateCheckState.UpToDate
-                        } else {
-                            UpdateCheckState.Error
-                        }
-                    } finally {
-                        conn.disconnect()
-                    }
-                }.getOrElse { UpdateCheckState.Error }
+            val outcome = withContext(Dispatchers.IO) {
+                com.example.update.AppUpdateManager.checkLatestRelease(slug)
             }
-            _uiState.update { it.copy(updateCheckState = result) }
+            when (outcome) {
+                com.example.update.ReleaseCheckOutcome.MissingRepo -> {
+                    _uiState.update {
+                        it.copy(
+                            updateCheckState = if (silentIfMissing) UpdateCheckState.Idle else UpdateCheckState.MissingRepo,
+                        )
+                    }
+                }
+                com.example.update.ReleaseCheckOutcome.UpToDate -> {
+                    _uiState.update { it.copy(updateCheckState = UpdateCheckState.UpToDate) }
+                }
+                is com.example.update.ReleaseCheckOutcome.Available -> {
+                    _uiState.update {
+                        it.copy(
+                            updateCheckState = UpdateCheckState.UpdateAvailable(outcome.info),
+                            updateDownloadState = com.example.update.UpdateDownloadState.Idle,
+                            showUpdateDialog = openDialogOnFound || it.showUpdateDialog,
+                        )
+                    }
+                }
+                com.example.update.ReleaseCheckOutcome.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            updateCheckState = if (silentIfMissing) UpdateCheckState.Idle else UpdateCheckState.Error,
+                        )
+                    }
+                }
+            }
         }
     }
 
-    private fun compareVersions(a: String, b: String): Int {
-        val partsA = a.split('.').map { it.filter(Char::isDigit).toIntOrNull() ?: 0 }
-        val partsB = b.split('.').map { it.filter(Char::isDigit).toIntOrNull() ?: 0 }
-        val maxLen = maxOf(partsA.size, partsB.size)
-        for (i in 0 until maxLen) {
-            val va = partsA.getOrElse(i) { 0 }
-            val vb = partsB.getOrElse(i) { 0 }
-            if (va != vb) return va.compareTo(vb)
+    fun openUpdateDialog() {
+        if (_uiState.value.updateCheckState is UpdateCheckState.UpdateAvailable) {
+            _uiState.update { it.copy(showUpdateDialog = true) }
         }
-        return 0
+    }
+
+    fun dismissUpdateDialog() {
+        _uiState.update { it.copy(showUpdateDialog = false) }
+    }
+
+    fun startApkUpdateDownload() {
+        val available = _uiState.value.updateCheckState as? UpdateCheckState.UpdateAvailable ?: return
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(updateDownloadState = com.example.update.UpdateDownloadState.Downloading(null))
+            }
+            val result = withContext(Dispatchers.IO) {
+                com.example.update.AppUpdateManager.downloadApk(
+                    context = app,
+                    info = available.info,
+                    onProgress = { pct ->
+                        _uiState.update {
+                            it.copy(updateDownloadState = com.example.update.UpdateDownloadState.Downloading(pct))
+                        }
+                    },
+                )
+            }
+            result.onSuccess { file ->
+                if (com.example.update.AppUpdateManager.canInstallPackages(app)) {
+                    _uiState.update {
+                        it.copy(updateDownloadState = com.example.update.UpdateDownloadState.ReadyToInstall(file))
+                    }
+                    val launched = com.example.update.AppUpdateManager.launchApkInstaller(app, file)
+                    if (!launched) {
+                        _uiState.update {
+                            it.copy(
+                                updateDownloadState = com.example.update.UpdateDownloadState.Error(
+                                    "No se pudo abrir el instalador de Android."
+                                ),
+                            )
+                        }
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(updateDownloadState = com.example.update.UpdateDownloadState.PermissionNeeded(file))
+                    }
+                    com.example.update.AppUpdateManager.openUnknownSourcesSettings(app)
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        updateDownloadState = com.example.update.UpdateDownloadState.Error(
+                            err.message ?: "No se pudo descargar el archivo APK."
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun retryInstallDownloadedApk() {
+        val app = getApplication<Application>()
+        val file = when (val s = _uiState.value.updateDownloadState) {
+            is com.example.update.UpdateDownloadState.ReadyToInstall -> s.apkFile
+            is com.example.update.UpdateDownloadState.PermissionNeeded -> s.apkFile
+            else -> return
+        }
+        if (com.example.update.AppUpdateManager.canInstallPackages(app)) {
+            _uiState.update {
+                it.copy(updateDownloadState = com.example.update.UpdateDownloadState.ReadyToInstall(file))
+            }
+            com.example.update.AppUpdateManager.launchApkInstaller(app, file)
+        } else {
+            com.example.update.AppUpdateManager.openUnknownSourcesSettings(app)
+        }
+    }
+
+    fun checkPendingApkInstallOnResume() {
+        val app = getApplication<Application>()
+        val s = _uiState.value.updateDownloadState
+        if (s is com.example.update.UpdateDownloadState.PermissionNeeded &&
+            com.example.update.AppUpdateManager.canInstallPackages(app)
+        ) {
+            retryInstallDownloadedApk()
+        }
     }
 
     fun setDarkTheme(enabled: Boolean) {

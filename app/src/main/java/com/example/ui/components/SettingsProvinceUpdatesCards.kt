@@ -559,6 +559,7 @@ fun SettingsAppUpdatesCard(
     onToggleAutoCheck: (Boolean) -> Unit,
     onSaveRepoSlug: (String) -> Unit,
     onCheckNow: (String) -> Unit,
+    onUpdateNow: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val extra = LocalExtraStrings.current
@@ -687,10 +688,15 @@ fun SettingsAppUpdatesCard(
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.weight(1f),
                             )
-                            TextButton(onClick = { openUrl(updateState.downloadUrl) }) {
+                            TextButton(
+                                onClick = onUpdateNow,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_update_now_button"),
+                            ) {
                                 Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("APK")
+                                Text("Actualizar ahora")
                             }
                         }
                     }

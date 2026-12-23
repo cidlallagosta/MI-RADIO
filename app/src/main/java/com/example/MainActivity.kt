@@ -62,12 +62,14 @@ import com.example.localization.LocalExtraStrings
 import com.example.localization.resolveAppStrings
 import com.example.localization.resolveExtraStrings
 import com.example.diagnostics.CrashReportManager
+import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.CrashRecoveryScreen
 import com.example.ui.components.HardwareFmInfoSheet
 import com.example.ui.components.ListeningHistorySheet
 import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.PendingCrashPromptDialog
 import com.example.ui.components.SleepTimerSheet
+import com.example.viewmodel.UpdateCheckState
 import kotlinx.coroutines.delay
 import com.example.ui.navigation.AppDestination
 import com.example.ui.screens.EqualizerScreen
@@ -88,6 +90,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         if (mainUiActive) {
             viewModel.refreshLocationOnResume()
+            viewModel.checkPendingApkInstallOnResume()
         }
     }
 
@@ -489,6 +492,7 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
                             onToggleAutoCheckUpdates = { viewModel.setAutoCheckUpdates(it) },
                             onSaveUpdateRepoSlug = { viewModel.setUpdateRepoSlug(it) },
                             onCheckUpdatesNow = { viewModel.checkForAppUpdates(it) },
+                            onUpdateNow = { viewModel.openUpdateDialog() },
                             onShowMessage = { viewModel.emitMessage(it) },
                         )
                     }
@@ -575,6 +579,17 @@ private fun OndaLibreApp(viewModel: RadioViewModel) {
             onDismiss = {
                 CrashReportManager.dismissPendingCrash(context)
             },
+        )
+    }
+
+    val availableUpdate = state.updateCheckState as? UpdateCheckState.UpdateAvailable
+    if (state.showUpdateDialog && availableUpdate != null) {
+        AppUpdateDialog(
+            info = availableUpdate.info,
+            downloadState = state.updateDownloadState,
+            onUpdateNow = { viewModel.startApkUpdateDownload() },
+            onRetryInstall = { viewModel.retryInstallDownloadedApk() },
+            onDismiss = { viewModel.dismissUpdateDialog() },
         )
     }
     }

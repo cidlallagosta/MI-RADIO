@@ -169,4 +169,52 @@ class LaunchSmokeTest {
         org.junit.Assert.assertEquals("auto-fix", parsed.getJSONArray("labels").getString(0))
         CrashReportManager.clearAll(ctx)
     }
+
+    @Test
+    fun appUpdateManagerParsesReleaseAndValidatesUrls() {
+        assertTrue(com.example.update.AppUpdateManager.isNewerVersion("v1.1.0", "1.0"))
+        assertTrue(com.example.update.AppUpdateManager.isNewerVersion("2.0", "1.9.9"))
+        assertFalse(com.example.update.AppUpdateManager.isNewerVersion("v1.0", "1.0"))
+        assertFalse(com.example.update.AppUpdateManager.isNewerVersion("0.9.5", "1.0"))
+
+        assertTrue(
+            com.example.update.AppUpdateManager.isAllowedGitHubDownloadUrl(
+                "https://github.com/owner/repo/releases/download/v1.1/app.apk"
+            )
+        )
+        assertTrue(
+            com.example.update.AppUpdateManager.isAllowedGitHubDownloadUrl(
+                "https://objects.githubusercontent.com/github-production-release-asset/12345"
+            )
+        )
+        assertFalse(com.example.update.AppUpdateManager.isAllowedGitHubDownloadUrl("http://github.com/owner/repo/app.apk"))
+        assertFalse(com.example.update.AppUpdateManager.isAllowedGitHubDownloadUrl("https://evil.example.com/app.apk"))
+
+        val json = """
+            {
+              "tag_name": "v1.2.0",
+              "name": "Mi RADIO 1.2",
+              "body": "Mejoras de GPS y estabilidad",
+              "html_url": "https://github.com/owner/repo/releases/tag/v1.2.0",
+              "assets": [
+                {
+                  "name": "../../MiRADIO-1.2.apk",
+                  "content_type": "application/vnd.android.package-archive",
+                  "size": 12345678,
+                  "browser_download_url": "https://github.com/owner/repo/releases/download/v1.2.0/MiRADIO-1.2.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = com.example.update.AppUpdateManager.parseReleaseJson(json, "owner/repo")
+        org.junit.Assert.assertNotNull(parsed)
+        org.junit.Assert.assertEquals("v1.2.0", parsed!!.latestTag)
+        org.junit.Assert.assertEquals("MiRADIO-1.2.apk", parsed.apkFileName)
+        assertFalse(parsed.apkFileName!!.contains(".."))
+        org.junit.Assert.assertEquals(
+            "https://github.com/owner/repo/releases/download/v1.2.0/MiRADIO-1.2.apk",
+            parsed.apkDownloadUrl,
+        )
+    }
 }

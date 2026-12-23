@@ -41,7 +41,7 @@ data class RadioUserSettings(
     val stationAudioOverrides: Map<String, StationAudioOverride> = emptyMap(),
     val recentSongs: List<RecentSongEntry> = emptyList(),
     val recentStations: List<RecentStationEntry> = emptyList(),
-    val autoCheckUpdatesEnabled: Boolean = false,
+    val autoCheckUpdatesEnabled: Boolean = true,
     val updateRepoSlug: String = "",
 )
 
@@ -142,7 +142,7 @@ class RadioPreferences(private val context: Context) {
             stationAudioOverrides = overrides,
             recentSongs = recentSongs,
             recentStations = recentStations,
-            autoCheckUpdatesEnabled = prefs[Keys.AUTO_CHECK_UPDATES] ?: false,
+            autoCheckUpdatesEnabled = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
             updateRepoSlug = prefs[Keys.UPDATE_REPO_SLUG].orEmpty(),
         )
     }

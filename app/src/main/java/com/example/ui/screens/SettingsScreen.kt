@@ -88,6 +88,7 @@ fun SettingsScreen(
     onToggleAutoCheckUpdates: (Boolean) -> Unit,
     onSaveUpdateRepoSlug: (String) -> Unit,
     onCheckUpdatesNow: (String) -> Unit,
+    onUpdateNow: () -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -665,6 +666,7 @@ fun SettingsScreen(
             onToggleAutoCheck = onToggleAutoCheckUpdates,
             onSaveRepoSlug = onSaveUpdateRepoSlug,
             onCheckNow = onCheckUpdatesNow,
+            onUpdateNow = onUpdateNow,
         )
 
         // Card 8: Local Crash Reporting & GitHub Issue / Chat Forwarding
