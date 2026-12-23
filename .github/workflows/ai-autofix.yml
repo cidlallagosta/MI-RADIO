@@ -1,0 +1,69 @@
+name: AI Auto-Fix MI Radio
+
+on:
+  issues:
+    types: [opened, labeled]
+
+jobs:
+  autofix:
+    if: contains(github.event.issue.labels.*.name, 'auto-fix')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Generar parche con Gemini API
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: |
+          python3 -c '
+          import os, json, urllib.request, glob
+
+          files_content = ""
+          for path in glob.glob("app/src/**/*.kt", recursive=True):
+              with open(path, "r") as f:
+                  files_content += f"\n--- FILE: {path} ---\n{f.read()}"
+
+          prompt = f"""Eres un desarrollador experto en Android y Kotlin. Se ha reportado este error en producción en la app MI Radio:
+          Título: {os.environ["ISSUE_TITLE"]}
+          Stack trace: {os.environ["ISSUE_BODY"]}
+
+          Analiza el código Kotlin y devuelve ÚNICAMENTE un JSON válido con el formato:
+          {{"archivos": [{{"ruta": "app/src/main/java/.../Archivo.kt", "contenido": "código completo corregido"}}]}}
+          
+          Código actual:
+          {files_content}"""
+
+          api_key = os.environ["GEMINI_API_KEY"]
+          base = "".join(["https://", "https://googleapis.com", "/v1beta/models/gemini-2.5-flash:generateContent?key="])
+          url = base + api_key
+          req = urllib.request.Request(url, data=json.dumps({"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json"}}).encode(), headers={"Content-Type": "application/json"})
+          
+          res = json.loads(urllib.request.urlopen(req).read().decode())
+          fix_data = json.loads(res["candidates"][0]["content"]["parts"][0]["text"])
+
+          for item in fix_data["archivos"]:
+              with open(item["ruta"], "w") as f:
+                  f.write(item["contenido"])
+          '
+
+      - name: Crear Pull Request y Auto-Merge
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          BRANCH="fix/issue-${{ github.event.issue.number }}"
+          git config user.name "Gemini AutoFix Bot"
+          git config user.email "bot@https://github.com"
+          git checkout -b "$BRANCH"
+          git add .
+          git commit -m "fix: reparación automática para issue #${{ github.event.issue.number }}"
+          git push origin "$BRANCH"
+          gh pr create --title "Fix automático #${{ github.event.issue.number }}" --body "Parche generado por Gemini AI." --base main --head "$BRANCH"
+          gh pr merge "$BRANCH" --auto --squash
