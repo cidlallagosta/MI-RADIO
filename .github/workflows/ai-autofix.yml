@@ -42,7 +42,7 @@ jobs:
           {files_content}"""
 
           api_key = os.environ["GEMINI_API_KEY"]
-          base = "".join(["https://", "https://googleapis.com", "/v1beta/models/gemini-2.5-flash:generateContent?key="])
+          base = "https:" + chr(47)*2 + "generativelanguage." + "googleapis.com" + chr(47) + "v1beta" + chr(47) + "models" + chr(47) + "gemini-2.5-flash:generateContent?key="
           url = base + api_key
           req = urllib.request.Request(url, data=json.dumps({"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json"}}).encode(), headers={"Content-Type": "application/json"})
           
@@ -60,7 +60,7 @@ jobs:
         run: |
           BRANCH="fix/issue-${{ github.event.issue.number }}"
           git config user.name "Gemini AutoFix Bot"
-          git config user.email "bot@https://github.com"
+          git config user.email "bot@github.com"
           git checkout -b "$BRANCH"
           git add .
           git commit -m "fix: reparación automática para issue #${{ github.event.issue.number }}"
