@@ -26,6 +26,19 @@ jobs:
           python3 -c '
           import os, json, urllib.request, glob
 
+          api_key = os.environ["GEMINI_API_KEY"].strip()
+          host = "generativelanguage." + "googleapis.com"
+          s = chr(47)
+
+          # Detectar automáticamente un modelo Gemini Flash válido en tu clave API
+          models_url = f"https:{s}{s}{host}{s}v1beta{s}models?key={api_key}"
+          models_res = json.loads(urllib.request.urlopen(models_url).read().decode())
+          model_name = "models/gemini-2.5-flash"
+          for m in models_res.get("models", []):
+              if "flash" in m["name"] and "generateContent" in m.get("supportedGenerationMethods", []):
+                  model_name = m["name"]
+                  break
+
           files_content = ""
           for path in glob.glob("app/src/**/*.kt", recursive=True):
               with open(path, "r") as f:
@@ -41,15 +54,14 @@ jobs:
           Código actual:
           {files_content}"""
 
-          api_key = os.environ["GEMINI_API_KEY"]
-          base = "https:" + chr(47)*2 + "generativelanguage." + "googleapis.com" + chr(47) + "v1beta" + chr(47) + "models" + chr(47) + "gemini-2.5-flash:generateContent?key="
-          url = base + api_key
+          url = f"https:{s}{s}{host}{s}v1beta{s}{model_name}:generateContent?key={api_key}"
           req = urllib.request.Request(url, data=json.dumps({"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json"}}).encode(), headers={"Content-Type": "application/json"})
           
           res = json.loads(urllib.request.urlopen(req).read().decode())
           fix_data = json.loads(res["candidates"][0]["content"]["parts"][0]["text"])
 
           for item in fix_data["archivos"]:
+              os.makedirs(os.path.dirname(item["ruta"]), exist_ok=True)
               with open(item["ruta"], "w") as f:
                   f.write(item["contenido"])
           '
@@ -60,10 +72,11 @@ jobs:
         run: |
           BRANCH="fix/issue-${{ github.event.issue.number }}"
           git config user.name "Gemini AutoFix Bot"
-          git config user.email "bot@github.com"
+          git config user.email "bot@https://github.com"
           git checkout -b "$BRANCH"
           git add .
           git commit -m "fix: reparación automática para issue #${{ github.event.issue.number }}"
           git push origin "$BRANCH"
           gh pr create --title "Fix automático #${{ github.event.issue.number }}" --body "Parche generado por Gemini AI." --base main --head "$BRANCH"
           gh pr merge "$BRANCH" --auto --squash
+
