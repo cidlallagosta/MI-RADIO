@@ -4,6 +4,10 @@ on:
   issues:
     types: [opened, labeled]
 
+concurrency:
+  group: autofix-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
 jobs:
   autofix:
     if: contains(github.event.issue.labels.*.name, 'auto-fix')
@@ -31,19 +35,24 @@ jobs:
           s = chr(47)
 
           files_content = ""
-          for path in sorted(glob.glob("app/src/main/**/*.kt", recursive=True)):
-              with open(path, "r") as f:
+          patrones = ["app/src/main/**/*.kt", "src/**/*.ts", "src/**/*.tsx", "src/**/*.js"]
+          rutas = []
+          for pat in patrones:
+              rutas.extend(glob.glob(pat, recursive=True))
+
+          for path in sorted(set(rutas)):
+              with open(path, "r", encoding="utf-8", errors="ignore") as f:
                   content = f.read()
                   if len(files_content) + len(content) < 60000:
                       files_content += f"\n--- FILE: {path} ---\n{content}"
 
-          prompt = f"""Eres un desarrollador experto en Android y Kotlin. Se ha reportado este error en producción en la app MI Radio:
+          prompt = f"""Eres un desarrollador experto. Se ha reportado este problema o tarea en la app:
           Título: {os.environ["ISSUE_TITLE"]}
-          Stack trace: {os.environ["ISSUE_BODY"]}
+          Detalle: {os.environ["ISSUE_BODY"]}
 
-          Analiza el código Kotlin y devuelve ÚNICAMENTE los archivos modificados usando exactamente este formato de bloques (sin explicaciones fuera):
+          Analiza el código y devuelve ÚNICAMENTE los archivos completos modificados usando exactamente este formato de bloques (sin explicaciones fuera):
 
-          <<<FILE: app/src/main/java/ruta/completa/Archivo.kt>>>
+          <<<FILE: ruta/completa/Archivo.ext>>>
           código completo corregido aquí
           <<<END_FILE>>>
 
@@ -82,7 +91,7 @@ jobs:
               raise Exception("Ningún modelo pudo generar el parche. Revisa el log anterior.")
 
           raw_text = res["candidates"][0]["content"]["parts"][0]["text"]
-          matches = re.findall(r"<<<FILE:\s*(.+?)>>>\s*\n(.*?)\n<<<END_FILE>>>", raw_text, re.DOTALL)
+          matches = re.findall(r"<<<FILE:\s*(.+?)>>>\s*\n(.*?)(?:\n<<<END_FILE>>>|$)", raw_text, re.DOTALL)
 
           if not matches:
               print("Respuesta recibida sin formato esperado:\n", raw_text[:1000])
@@ -91,9 +100,11 @@ jobs:
           for ruta, contenido in matches:
               ruta = ruta.strip()
               contenido = re.sub(r"^```[a-zA-Z]*\n", "", contenido)
-              contenido = re.sub(r"\n```$", "", contenido)
+              contenido = re.sub(r"\n```$", "", contenido).strip()
+              if not contenido:
+                  continue
               os.makedirs(os.path.dirname(ruta), exist_ok=True)
-              with open(ruta, "w") as f:
+              with open(ruta, "w", encoding="utf-8") as f:
                   f.write(contenido + "\n")
               print(f"Archivo parcheado: {ruta}")
           '
@@ -111,4 +122,3 @@ jobs:
           git push -u origin "$BRANCH"
           PR_URL=$(gh pr create --title "Auto-Fix: ${{ github.event.issue.title }}" --body "Resuelve #${{ github.event.issue.number }}" --base main --head "$BRANCH")
           gh pr merge "$PR_URL" --squash --delete-branch || gh pr merge "$PR_URL" --auto --squash
-
