@@ -24,25 +24,18 @@ jobs:
           ISSUE_BODY: ${{ github.event.issue.body }}
         run: |
           python3 -c '
-          import os, json, urllib.request, glob
+          import os, json, urllib.request, urllib.error, glob, time
 
           api_key = os.environ["GEMINI_API_KEY"].strip()
           host = "generativelanguage." + "googleapis.com"
           s = chr(47)
 
-          # Detectar automáticamente un modelo Gemini Flash válido en tu clave API
-          models_url = f"https:{s}{s}{host}{s}v1beta{s}models?key={api_key}"
-          models_res = json.loads(urllib.request.urlopen(models_url).read().decode())
-          model_name = "models/gemini-2.5-flash"
-          for m in models_res.get("models", []):
-              if "flash" in m["name"] and "generateContent" in m.get("supportedGenerationMethods", []):
-                  model_name = m["name"]
-                  break
-
           files_content = ""
-          for path in glob.glob("app/src/**/*.kt", recursive=True):
+          for path in sorted(glob.glob("app/src/main/**/*.kt", recursive=True)):
               with open(path, "r") as f:
-                  files_content += f"\n--- FILE: {path} ---\n{f.read()}"
+                  content = f.read()
+                  if len(files_content) + len(content) < 60000:
+                      files_content += f"\n--- FILE: {path} ---\n{content}"
 
           prompt = f"""Eres un desarrollador experto en Android y Kotlin. Se ha reportado este error en producción en la app MI Radio:
           Título: {os.environ["ISSUE_TITLE"]}
@@ -54,12 +47,24 @@ jobs:
           Código actual:
           {files_content}"""
 
-          url = f"https:{s}{s}{host}{s}v1beta{s}{model_name}:generateContent?key={api_key}"
-          req = urllib.request.Request(url, data=json.dumps({"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json"}}).encode(), headers={"Content-Type": "application/json"})
-          
-          res = json.loads(urllib.request.urlopen(req).read().decode())
-          fix_data = json.loads(res["candidates"][0]["content"]["parts"][0]["text"])
+          modelos = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-flash"]
+          res = None
+          for modelo in modelos:
+              try:
+                  url = f"https:{s}{s}{host}{s}v1beta{s}models{s}{modelo}:generateContent?key={api_key}"
+                  payload = json.dumps({"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json"}}).encode()
+                  req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+                  res = json.loads(urllib.request.urlopen(req).read().decode())
+                  print(f"Éxito usando modelo: {modelo}")
+                  break
+              except urllib.error.HTTPError as e:
+                  print(f"Modelo {modelo} falló con HTTP {e.code}, probando siguiente...")
+                  time.sleep(2)
 
+          if not res:
+              raise Exception("Todos los modelos alcanzaron el límite de cuota. Intenta en 1 minuto.")
+
+          fix_data = json.loads(res["candidates"][0]["content"]["parts"][0]["text"])
           for item in fix_data["archivos"]:
               os.makedirs(os.path.dirname(item["ruta"]), exist_ok=True)
               with open(item["ruta"], "w") as f:
