@@ -2,6 +2,7 @@ package com.example.audio
 
 import android.content.Context
 import android.media.AudioManager
+import android.media.audiofx.AudioEffect
 import android.media.audiofx.BassBoost
 import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.Equalizer
@@ -11,6 +12,7 @@ import android.os.Build
 import com.example.data.model.AudioFxConfig
 import com.example.data.model.AudioHardwareCapabilities
 import com.example.data.model.EQ_FREQUENCIES_10
+import java.util.UUID
 
 /**
  * Manages real Android AudioFX processors attached directly to ExoPlayer's active audio session:
@@ -19,6 +21,10 @@ import com.example.data.model.EQ_FREQUENCIES_10
  * - BassBoost (0–1000 strength)
  * - Virtualizer (0–1000 strength for 3D widening)
  * - LoudnessEnhancer (supplemental hardware volume boost)
+ *
+ * Verifies audio effect support via AudioEffect.queryEffects() to avoid native aborts (SIGSEGV/SIGABRT)
+ * on non-standard device HALs (e.g. MediaTek / rugged devices like Ulefone) and keeps processors
+ * disabled until explicit activation.
  */
 class AudioEffectsController(context: Context) {
 
@@ -56,77 +62,114 @@ class AudioEffectsController(context: Context) {
             var hasVirt = false
             var hasLoud = false
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !isShutdown) {
-                runCatching {
-                    val dpConfig = DynamicsProcessing.Config.Builder(
-                        DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
-                        2,
-                        true, 10,
-                        false, 0,
-                        false, 0,
-                        true,
-                    ).build()
-                    dynamicsProcessing = DynamicsProcessing(0, audioSessionId, dpConfig).apply {
-                        val eq = DynamicsProcessing.Eq(true, true, 10)
-                        for (i in 0 until 10) {
-                            eq.getBand(i).apply {
-                                isEnabled = true
-                                cutoffFrequency = bandCutoffFreqs10[i]
-                                gain = 0f
-                            }
-                        }
-                        setPreEqAllChannelsTo(eq)
+            // Query HAL effect descriptors to avoid calling native constructors for unsupported effects
+            val availableEffects = runCatching { AudioEffect.queryEffects() }.getOrNull()
+            fun isEffectSupported(type: UUID): Boolean {
+                if (availableEffects == null) return true
+                return availableEffects.any { it.type == type }
+            }
 
-                        val limiter = DynamicsProcessing.Limiter(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !isShutdown) {
+                val dpSupported = runCatching {
+                    isEffectSupported(AudioEffect.EFFECT_TYPE_DYNAMICS_PROCESSING)
+                }.getOrDefault(false)
+
+                if (dpSupported) {
+                    runCatching {
+                        val dpConfig = DynamicsProcessing.Config.Builder(
+                            DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                            2,
+                            true, 10,
+                            false, 0,
+                            false, 0,
                             true,
-                            true,
-                            0,
-                            1f,
-                            60f,
-                            4f,
-                            -0.5f,
-                            0f,
-                        )
-                        setLimiterAllChannelsTo(limiter)
-                        enabled = true
+                        ).build()
+                        dynamicsProcessing = DynamicsProcessing(0, audioSessionId, dpConfig).apply {
+                            val eq = DynamicsProcessing.Eq(true, false, 10)
+                            for (i in 0 until 10) {
+                                eq.getBand(i).apply {
+                                    isEnabled = false
+                                    cutoffFrequency = bandCutoffFreqs10[i]
+                                    gain = 0f
+                                }
+                            }
+                            setPreEqAllChannelsTo(eq)
+
+                            val limiter = DynamicsProcessing.Limiter(
+                                true,
+                                false,
+                                0,
+                                1f,
+                                60f,
+                                4f,
+                                -0.5f,
+                                0f,
+                            )
+                            setLimiterAllChannelsTo(limiter)
+                            enabled = false
+                        }
+                        hasDp = true
                     }
-                    hasDp = true
                 }
             }
 
             if (!hasDp && !isShutdown) {
-                runCatching {
-                    nativeEqualizer = Equalizer(0, audioSessionId).apply {
-                        enabled = true
+                val eqSupported = runCatching {
+                    isEffectSupported(AudioEffect.EFFECT_TYPE_EQUALIZER)
+                }.getOrDefault(true)
+
+                if (eqSupported) {
+                    runCatching {
+                        nativeEqualizer = Equalizer(0, audioSessionId).apply {
+                            enabled = false
+                        }
+                        hasEq = true
                     }
-                    hasEq = true
                 }
             }
 
             if (!isShutdown) {
-                runCatching {
-                    bassBoost = BassBoost(0, audioSessionId).apply {
-                        enabled = true
+                val bassSupported = runCatching {
+                    isEffectSupported(AudioEffect.EFFECT_TYPE_BASS_BOOST)
+                }.getOrDefault(true)
+
+                if (bassSupported) {
+                    runCatching {
+                        bassBoost = BassBoost(0, audioSessionId).apply {
+                            enabled = false
+                        }
+                        hasBass = true
                     }
-                    hasBass = true
                 }
             }
 
             if (!isShutdown) {
-                runCatching {
-                    virtualizer = Virtualizer(0, audioSessionId).apply {
-                        enabled = true
+                val virtSupported = runCatching {
+                    isEffectSupported(AudioEffect.EFFECT_TYPE_VIRTUALIZER)
+                }.getOrDefault(true)
+
+                if (virtSupported) {
+                    runCatching {
+                        virtualizer = Virtualizer(0, audioSessionId).apply {
+                            enabled = false
+                        }
+                        hasVirt = true
                     }
-                    hasVirt = true
                 }
             }
 
             if (!isShutdown) {
-                runCatching {
-                    loudnessEnhancer = LoudnessEnhancer(audioSessionId).apply {
-                        enabled = true
+                val loudSupported = runCatching {
+                    isEffectSupported(AudioEffect.EFFECT_TYPE_LOUDNESS_ENHANCER)
+                }.getOrDefault(true)
+
+                if (loudSupported) {
+                    runCatching {
+                        loudnessEnhancer = LoudnessEnhancer(audioSessionId).apply {
+                            enabled = false
+                        }
+                        hasLoud = true
                     }
-                    hasLoud = true
                 }
             }
 
@@ -175,7 +218,6 @@ class AudioEffectsController(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             dynamicsProcessing?.let { dp ->
                 runCatching {
-                    dp.enabled = enabled
                     val eq = DynamicsProcessing.Eq(true, enabled, 10)
                     for (i in 0 until 10) {
                         eq.getBand(i).apply {
@@ -188,7 +230,7 @@ class AudioEffectsController(context: Context) {
 
                     val limiter = DynamicsProcessing.Limiter(
                         true,
-                        config.limiterEnabled,
+                        config.limiterEnabled && enabled,
                         0,
                         1f,
                         60f,
@@ -197,24 +239,29 @@ class AudioEffectsController(context: Context) {
                         0f,
                     )
                     dp.setLimiterAllChannelsTo(limiter)
+                    dp.enabled = enabled
                 }
             }
         }
 
         nativeEqualizer?.let { eq ->
             runCatching {
-                eq.enabled = enabled
-                val bandRange = eq.bandLevelRange
-                val minMb = bandRange.getOrElse(0) { -1200 }.toInt()
-                val maxMb = bandRange.getOrElse(1) { 1200 }.toInt()
-                val numBands = eq.numberOfBands.toInt()
-                for (b in 0 until numBands) {
-                    val centerHz = eq.getCenterFreq(b.toShort()) / 1000
-                    val nearestIdx = EQ_FREQUENCIES_10.indices.minByOrNull { idx ->
-                        kotlin.math.abs(EQ_FREQUENCIES_10[idx] - centerHz)
-                    } ?: 0
-                    val mb = (targetGains10[nearestIdx] * 100f).toInt().coerceIn(minMb, maxMb)
-                    eq.setBandLevel(b.toShort(), mb.toShort())
+                if (eq.enabled != enabled) {
+                    eq.enabled = enabled
+                }
+                if (enabled) {
+                    val bandRange = eq.bandLevelRange
+                    val minMb = bandRange.getOrElse(0) { -1200 }.toInt()
+                    val maxMb = bandRange.getOrElse(1) { 1200 }.toInt()
+                    val numBands = eq.numberOfBands.toInt()
+                    for (b in 0 until numBands) {
+                        val centerHz = eq.getCenterFreq(b.toShort()) / 1000
+                        val nearestIdx = EQ_FREQUENCIES_10.indices.minByOrNull { idx ->
+                            kotlin.math.abs(EQ_FREQUENCIES_10[idx] - centerHz)
+                        } ?: 0
+                        val mb = (targetGains10[nearestIdx] * 100f).toInt().coerceIn(minMb, maxMb)
+                        eq.setBandLevel(b.toShort(), mb.toShort())
+                    }
                 }
             }
         }
@@ -222,8 +269,11 @@ class AudioEffectsController(context: Context) {
         bassBoost?.let { bb ->
             runCatching {
                 val strength = if (enabled) (config.bassBoostPercent.coerceIn(0, 100) * 10).toShort() else 0
-                bb.enabled = enabled && strength > 0
-                if (bb.strengthSupported) {
+                val shouldEnable = enabled && strength > 0
+                if (bb.enabled != shouldEnable) {
+                    bb.enabled = shouldEnable
+                }
+                if (shouldEnable && bb.strengthSupported) {
                     bb.setStrength(strength)
                 }
             }
@@ -232,8 +282,11 @@ class AudioEffectsController(context: Context) {
         virtualizer?.let { virt ->
             runCatching {
                 val strength = if (enabled) (config.virtualizerPercent.coerceIn(0, 100) * 10).toShort() else 0
-                virt.enabled = enabled && strength > 0
-                if (virt.strengthSupported) {
+                val shouldEnable = enabled && strength > 0
+                if (virt.enabled != shouldEnable) {
+                    virt.enabled = shouldEnable
+                }
+                if (shouldEnable && virt.strengthSupported) {
                     virt.setStrength(strength)
                 }
             }
@@ -241,14 +294,18 @@ class AudioEffectsController(context: Context) {
 
         loudnessEnhancer?.let { le ->
             runCatching {
-                // Split gentle additional loudness hardware boost cleanly with software preamp
                 val boostMb = if (enabled && config.preampDb > 0f) {
                     (config.preampDb.coerceIn(0f, 10f) * 35f).toInt()
                 } else {
                     0
                 }
-                le.enabled = enabled && boostMb > 0
-                le.setTargetGain(boostMb)
+                val shouldEnable = enabled && boostMb > 0
+                if (le.enabled != shouldEnable) {
+                    le.enabled = shouldEnable
+                }
+                if (shouldEnable) {
+                    le.setTargetGain(boostMb)
+                }
             }
         }
     }
@@ -267,10 +324,15 @@ class AudioEffectsController(context: Context) {
     }
 
     private fun releaseLocked() {
+        runCatching { dynamicsProcessing?.enabled = false }
         runCatching { dynamicsProcessing?.release() }
+        runCatching { nativeEqualizer?.enabled = false }
         runCatching { nativeEqualizer?.release() }
+        runCatching { bassBoost?.enabled = false }
         runCatching { bassBoost?.release() }
+        runCatching { virtualizer?.enabled = false }
         runCatching { virtualizer?.release() }
+        runCatching { loudnessEnhancer?.enabled = false }
         runCatching { loudnessEnhancer?.release() }
         dynamicsProcessing = null
         nativeEqualizer = null
