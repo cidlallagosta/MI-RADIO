@@ -79,4 +79,3 @@ jobs:
           git push origin "$BRANCH"
           gh pr create --title "Fix automático #${{ github.event.issue.number }}" --body "Parche generado por Gemini AI." --base main --head "$BRANCH"
           gh pr merge "$BRANCH" --auto --squash
-
