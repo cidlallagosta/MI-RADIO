@@ -144,7 +144,8 @@ class RadioPlaybackService : MediaSessionService() {
     private fun dispatchEffectsAttach(sessionId: Int, fxConfig: AudioFxConfig) {
         if (CrashReportManager.isSafeModeActive()) return
         val controller = effectsController ?: return
-        serviceScope.launch(Dispatchers.IO) {
+        // AudioEffect constructors require a Looper (Main thread) for JNI native event handlers
+        serviceScope.launch(Dispatchers.Main.immediate) {
             runCatching { controller.attach(sessionId, fxConfig) }
         }
     }

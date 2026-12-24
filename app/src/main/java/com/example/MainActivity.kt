@@ -34,7 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.NavigationRail
+import androidx.compose.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -94,6 +94,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStop() {
+        super.onStop()
+        // If the activity stopped cleanly, ensure healthy startup state is recorded to avoid
+        // false-positive AbruptProcessExit detections when the user swiftly switches apps
+        CrashReportManager.markLaunchHealthy(this)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Ensure crash capture is active even if a test or system path bypassed Application.onCreate
@@ -126,8 +133,8 @@ class MainActivity : ComponentActivity() {
                 SideEffect { mainUiActive = true }
                 val state by viewModel.uiState.collectAsStateWithLifecycle()
                 LaunchedEffect(Unit) {
-                    // Mark startup healthy once the app has survived cold initialization cleanly
-                    delay(2_500L)
+                    // Mark startup healthy once initial UI has composed and rendered
+                    delay(800L)
                     CrashReportManager.markLaunchHealthy(this@MainActivity)
                 }
                 LaunchedEffect(state.settings.updateRepoSlug) {
