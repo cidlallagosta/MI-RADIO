@@ -1,3 +1,4 @@
+// Sistema Auto-Fix verificado.
 package com.example
 
 import android.Manifest
